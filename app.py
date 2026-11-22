@@ -27,7 +27,7 @@ if cfg.sitepath:
 
 import cgi, hashlib, urllib, time, datetime, re, uuid, xml.sax.saxutils, cStringIO, shutil, codecs
 cgi.maxlen = 10 * 1024 * 1024 # 1 MB limit for POST data
-emailPattern = re.compile(r"[a-zA-Z0-9\!\#\$\%\&\\\"\*\=\?\^\'\(\)\|\~\_\-\.\+\/]+@([a-zA-Z0-9\-]+\.)+[a-zA-Z]{2,4}$")
+emailPattern = re.compile(r"[a-zA-Z0-9\!\#\$\%\&\\\"\*\=\?\^\'\(\)\|\~\_\-\.\+\/]+@([a-zA-Z0-9\-]+\.)+[a-zA-Z]{2,8}$")
 
 import email.Charset, email.MIMEText, email.MIMEMultipart, email.MIMEBase, email.Utils, smtplib
 email.Charset.add_charset("utf-8", email.Charset.SHORTEST, None, None)
