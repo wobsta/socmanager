@@ -1,0 +1,29 @@
+{% extends "base.html" %}
+
+{% block content %}
+<div class="row g-4 align-items-start">
+  <div class="col-lg-7">
+    <h1>Herzlich willkommen auf den Seiten<br class="d-none d-sm-inline"> des Schwäbischen Oratorienchors!</h1>
+
+    <div class="mt-4">
+      <h4>Kommendes Projekt:</h4>
+      <h2>Ludwig van Beethoven</h2>
+      <h2>Missa Solemnis</h2>
+      <h3 class="mt-3">Sonntag, 25. April 2027, 18:00 Uhr</h3>
+      <h3>Pfarrkirche Herz Jesu, Augsburg-Pfersee</h3>
+    </div>
+  </div>
+
+  <div class="col-lg-5">
+    <aside class="soc-news-box" aria-labelledby="soc-news-heading">
+      <a class="soc-news-header" href="/news.html">
+        <span class="soc-news-title" id="soc-news-heading">Aktuelles</span>
+        <span class="soc-news-more">alle Meldungen</span>
+      </a>
+      <div class="soc-news-body">
+        {% with news_limit=4 %}{% include "public/news.html" %}{% endwith %}
+      </div>
+    </aside>
+  </div>
+</div>
+{% endblock %}

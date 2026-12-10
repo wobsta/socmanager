@@ -1,0 +1,19 @@
+{% if news_limit is not defined %}{% extends "base.html" %}{% endif %}
+
+{% block title %}Aktuelles – Schwäbischer Oratorienchor{% endblock %}
+
+{% block content -%}
+{% if news_limit is not defined %}
+<h1>Aktuelles</h1>
+{% endif -%}
+{% set entries = [
+    ("10.12.2026", 'Webseite des Schwäbischen Oratorienchors in überarbeitetem Design'),
+] -%}
+<ul class="list-unstyled mb-0">
+  {% for date_str, item_html in entries[:news_limit | default(None)] %}
+    <li class="soc-news-item">
+      <span class="soc-news-date">{{ date_str }}:</span> {{ item_html | safe }}
+    </li>
+  {% endfor %}
+</ul>
+{%- endblock %}

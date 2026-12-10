@@ -1,0 +1,122 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>{% block title %}Schwäbischer Oratorienchor{% endblock %}</title>
+  <script>
+    try {
+      if (sessionStorage.getItem("soc_fullscreen") === "1") {
+        document.documentElement.classList.add("soc-fullscreen");
+      }
+    } catch (e) {}
+  </script>
+  <link rel="stylesheet" href="{{ url_for('static', filename='bootstrap/bootstrap.min.css') }}">
+  <link rel="stylesheet" href="{{ url_for('static', filename='soc.css') }}">
+  {% block head_extra %}{% endblock %}
+</head>
+<body>
+  <div class="soc-bg" aria-hidden="true"></div>
+  <img class="soc-sidebar-logo"
+       src="{{ url_for('static', filename='soc-logo.svg') }}"
+       alt="Schwäbischer Oratorienchor">
+
+  <div class="soc-frame">
+    <header class="soc-banner">
+      <img src="{{ url_for('static', filename='banner.jpg') }}"
+           width="2400"
+           height="593"
+           alt="Schwäbischer Oratorienchor">
+      <button type="button"
+              id="soc-fullscreen-toggle"
+              class="soc-fullscreen-btn"
+              title="Rahmen ein-/ausblenden"
+              aria-label="Rahmen ein-/ausblenden">
+        <svg class="icon-expand" width="16" height="16" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true">
+          <path d="M1.5 1a.5.5 0 0 0-.5.5v4a.5.5 0 0 1-1 0v-4A1.5 1.5 0 0 1 1.5 0h4a.5.5 0 0 1 0 1h-4zM10 .5a.5.5 0 0 1 .5-.5h4A1.5 1.5 0 0 1 16 1.5v4a.5.5 0 0 1-1 0v-4a.5.5 0 0 0-.5-.5h-4a.5.5 0 0 1-.5-.5zM.5 10a.5.5 0 0 1 .5.5v4a.5.5 0 0 0 .5.5h4a.5.5 0 0 1 0 1h-4A1.5 1.5 0 0 1 0 14.5v-4a.5.5 0 0 1 .5-.5zm15 0a.5.5 0 0 1 .5.5v4a1.5 1.5 0 0 1-1.5 1.5h-4a.5.5 0 0 1 0-1h4a.5.5 0 0 0 .5-.5v-4a.5.5 0 0 1 .5-.5z"/>
+        </svg>
+        <svg class="icon-compress" width="16" height="16" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true">
+          <path d="M5.5 0a.5.5 0 0 1 .5.5v4A1.5 1.5 0 0 1 4.5 6h-4a.5.5 0 0 1 0-1h4a.5.5 0 0 0 .5-.5v-4a.5.5 0 0 1 .5-.5zm5 0a.5.5 0 0 1 .5.5v4a.5.5 0 0 0 .5.5h4a.5.5 0 0 1 0 1h-4A1.5 1.5 0 0 1 10 4.5v-4a.5.5 0 0 1 .5-.5zM0 10.5a.5.5 0 0 1 .5-.5h4A1.5 1.5 0 0 1 6 11.5v4a.5.5 0 0 1-1 0v-4a.5.5 0 0 0-.5-.5h-4a.5.5 0 0 1-.5-.5zm10 1a1.5 1.5 0 0 1 1.5-1.5h4a.5.5 0 0 1 0 1h-4a.5.5 0 0 0-.5.5v4a.5.5 0 0 1-1 0v-4z"/>
+        </svg>
+      </button>
+    </header>
+
+    <nav class="navbar navbar-expand-lg soc-navbar" aria-label="Hauptnavigation">
+      <div class="container-fluid px-0 d-flex flex-wrap align-items-center">
+        <button class="navbar-toggler soc-nav-btn"
+                type="button"
+                data-bs-toggle="collapse"
+                data-bs-target="#socMainNav"
+                aria-controls="socMainNav"
+                aria-expanded="false"
+                aria-label="Menü umschalten">
+          <svg width="18" height="18" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true">
+            <path fill-rule="evenodd" d="M2 3.5a.5.5 0 0 1 .5-.5h11a.5.5 0 0 1 0 1h-11a.5.5 0 0 1-.5-.5zm0 4.5a.5.5 0 0 1 .5-.5h11a.5.5 0 0 1 0 1h-11A.5.5 0 0 1 2 8zm0 4.5a.5.5 0 0 1 .5-.5h11a.5.5 0 0 1 0 1h-11a.5.5 0 0 1-.5-.5z"/>
+          </svg>
+        </button>
+
+        <a class="navbar-brand soc-fullscreen-brand d-lg-none me-auto" href="/index.html">Schwäbischer Oratorienchor</a>
+
+        <div class="collapse navbar-collapse" id="socMainNav">
+          <ul class="navbar-nav me-auto soc-nav-list">
+            {% for menu_url, label in public_menu %}
+              <li class="nav-item">
+                <a class="nav-link{% if active_path == menu_url %} active{% endif %}"
+                   {% if active_path == menu_url %}aria-current="page"{% endif %}
+                   href="{{ menu_url }}">
+                  {{- label -}}
+                  {%- if label == "Karten" and ticket_sale_open -%}
+                    <span class="soc-buy-badge">jetzt kaufen</span>
+                  {%- endif -%}
+                </a>
+              </li>
+            {% endfor %}
+          </ul>
+          <ul class="navbar-nav ms-lg-auto soc-nav-member">
+            <li class="nav-item">
+              <a class="nav-link{% if active_path.startswith('/member/') %} active{% endif %}"
+                 href="/member/index.html">Mitglieder</a>
+            </li>
+          </ul>
+        </div>
+      </div>
+    </nav>
+
+    <main class="soc-box">
+      <div class="soc-content">
+        {% block content %}{% endblock %}
+      </div>
+    </main>
+  </div>
+
+  <footer class="soc-footer">
+    © 2001–{{ current_year }} Schwäbischer Oratorienchor e.V., powered by
+    <a href="https://github.com/wobsta/socmanager">socmanager</a>
+  </footer>
+
+  <script src="{{ url_for('static', filename='bootstrap/bootstrap.bundle.min.js') }}"></script>
+  <script>
+    (function () {
+      var btn = document.getElementById("soc-fullscreen-toggle");
+      if (!btn) return;
+      function syncAria() {
+        var isFull = document.documentElement.classList.contains("soc-fullscreen");
+        btn.setAttribute("aria-pressed", isFull ? "true" : "false");
+      }
+      syncAria();
+      btn.addEventListener("click", function () {
+        var isFull = document.documentElement.classList.toggle("soc-fullscreen");
+        try {
+          if (isFull) {
+            sessionStorage.setItem("soc_fullscreen", "1");
+          } else {
+            sessionStorage.removeItem("soc_fullscreen");
+          }
+        } catch (e) {}
+        syncAria();
+      });
+    })();
+  </script>
+  {% block scripts_extra %}{% endblock %}
+</body>
+</html>
