@@ -1,0 +1,19 @@
+{% extends "base.html" %}
+
+{% block title %}Chor – Schwäbischer Oratorienchor{% endblock %}
+
+{% block content %}
+<h1>Schwäbischer Oratorienchor</h1>
+
+<p>Der Schwäbische Oratorienchor wurde 2002 gegründet. Er setzt sich aus engagierten und ambitionierten Chorsängern aus ganz Schwaben zusammen, die sich für zwei Projekte im Jahr zu gemeinsamen Proben unter Leitung von Stefan Wolitz treffen. Ziel ist es, mit Aufführungen großer oratorischer Werke – bekannter wie unbekannter – die schwäbische Kulturlandschaft zu bereichern. Der Chor ist dabei als Projektchor organisiert, d. h. die Sängerinnen und Sänger werden jeweils für ein Projekt eingeladen. Das jeweilige Werk wird dann an wenigen intensiven Probentagen einstudiert.</p>
+
+<p class="my-3">
+  <img src="{{ url_for('static', filename='choir.jpg') }}"
+       width="594"
+       height="395"
+       alt="Schwäbischer Oratorienchor"
+       class="img-fluid">
+</p>
+
+<p class="mb-0">Engagierte Chorsängerinnen und -sänger sind für zukünftige Projekte willkommen und melden sich bitte bei Stefan Wolitz bzw. per E-Mail unter {{ contact_email() }}.</p>
+{% endblock %}

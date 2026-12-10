@@ -21,6 +21,11 @@ def project() -> str:
     return render_template("public/project.html")
 
 
+@bp.route("/choir.html")
+def choir() -> str:
+    return render_template("public/choir.html")
+
+
 @bp.route("/tickets.html")
 def tickets() -> str:
     if current_app.config.get("SALE_TEMPORARILY_CLOSED", False):
