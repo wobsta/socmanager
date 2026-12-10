@@ -266,14 +266,40 @@ html.soc-fullscreen .soc-fullscreen-brand {
   margin-bottom: 0.4rem;
 }
 
-/* Classic SOC blue + gold section divider */
-hr.soc-divider {
+/* Definition lists (e.g. soloists & orchestra on project.html) */
+.soc-content dl {
+  margin: 0.65rem 0 0.85rem;
+}
+
+.soc-content dt {
+  margin-top: 0.45rem;
+  font-weight: 700;
+  color: #1f2937;
+}
+
+.soc-content dd {
+  margin-left: 1.5rem;
+  margin-bottom: 0.45rem;
+}
+
+/* Classic SOC blue + gold section dividers */
+hr.soc-divider,
+hr.major {
+  clear: both;
   opacity: 1;
   border: 0;
-  height: 4px;
-  border-top: 1.5px solid var(--soc-blue);
-  border-bottom: 1.5px solid var(--soc-gold);
-  margin: 1.75rem 0;
+  height: 3px;
+  border-top: 1px solid rgba(30, 57, 143, 0.72);
+  border-bottom: 1px solid rgba(201, 150, 18, 0.75);
+  margin: 2rem 8%;
+}
+
+hr.minor {
+  clear: both;
+  opacity: 1;
+  border: 0;
+  border-top: 1px solid var(--soc-blue);
+  margin: 1.85rem 25%;
 }
 
 /* "Aktuelles" mini-window box echoing the menu bar layout */
