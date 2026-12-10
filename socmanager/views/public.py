@@ -26,6 +26,11 @@ def choir() -> str:
     return render_template("public/choir.html")
 
 
+@bp.route("/head.html")
+def head() -> str:
+    return render_template("public/head.html")
+
+
 @bp.route("/tickets.html")
 def tickets() -> str:
     if current_app.config.get("SALE_TEMPORARILY_CLOSED", False):
