@@ -16,3 +16,6 @@ dependencies = [
 
 [tool.setuptools.packages.find]
 include = ["socmanager*"]
+
+[tool.setuptools.package-data]
+socmanager = ["templates/**/*", "static/**/*"]
