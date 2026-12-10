@@ -8,13 +8,24 @@ from werkzeug.middleware.proxy_fix import ProxyFix
 from .config import DefaultConfig
 
 PUBLIC_MENU = (
-    ("/index.html", "Startseite"),
-    ("/project.html", "Projekte"),
-    ("/tickets.html", "Karten"),
-    ("/choir.html", "Chor"),
-    ("/head.html", "Leitung"),
-    ("/press.html", "Presse"),
-    ("/contact.html", "Impressum"),
+    {"url": "/index.html", "label": "Startseite"},
+    {
+        "label": "Projekte",
+        "children": (
+            ("/project.html", "Projekte"),
+            ("/news.html", "Aktuelles"),
+        ),
+    },
+    {"url": "/tickets.html", "label": "Karten"},
+    {
+        "label": "Chor",
+        "children": (
+            ("/choir.html", "Chor"),
+            ("/head.html", "Leitung"),
+        ),
+    },
+    {"url": "/press.html", "label": "Presse"},
+    {"url": "/contact.html", "label": "Impressum"},
 )
 
 

@@ -23,10 +23,13 @@
 
   <div class="soc-frame">
     <header class="soc-banner">
-      <img src="{{ url_for('static', filename='banner.jpg') }}"
-           width="2400"
-           height="593"
-           alt="Schwäbischer Oratorienchor">
+      <div class="soc-banner-viewport" id="soc-banner-viewport">
+        <img src="{{ url_for('static', filename='banner.jpg') }}"
+             width="2400"
+             height="593"
+             draggable="false"
+             alt="Schwäbischer Oratorienchor">
+      </div>
       <button type="button"
               id="soc-fullscreen-toggle"
               class="soc-fullscreen-btn"
@@ -59,17 +62,40 @@
 
         <div class="collapse navbar-collapse" id="socMainNav">
           <ul class="navbar-nav me-auto soc-nav-list">
-            {% for menu_url, label in public_menu %}
-              <li class="nav-item">
-                <a class="nav-link{% if active_path == menu_url %} active{% endif %}"
-                   {% if active_path == menu_url %}aria-current="page"{% endif %}
-                   href="{{ menu_url }}">
-                  {{- label -}}
-                  {%- if label == "Karten" and ticket_sale_open -%}
-                    <span class="soc-buy-badge">jetzt kaufen</span>
-                  {%- endif -%}
-                </a>
-              </li>
+            {% for item in public_menu %}
+              {% if item.children is defined %}
+                {% set child_urls = item.children | map(attribute=0) | list %}
+                {% set group_active = active_path in child_urls %}
+                <li class="nav-item dropdown">
+                  <a class="nav-link dropdown-toggle{% if group_active %} active{% endif %}"
+                     href="#"
+                     role="button"
+                     data-bs-toggle="dropdown"
+                     aria-expanded="false">
+                    {{- item.label -}}
+                  </a>
+                  <ul class="dropdown-menu soc-dropdown-menu">
+                    {% for child_url, child_label in item.children %}
+                      <li>
+                        <a class="dropdown-item{% if active_path == child_url %} active{% endif %}"
+                           {% if active_path == child_url %}aria-current="page"{% endif %}
+                           href="{{ child_url }}">{{ child_label }}</a>
+                      </li>
+                    {% endfor %}
+                  </ul>
+                </li>
+              {% else %}
+                <li class="nav-item">
+                  <a class="nav-link{% if active_path == item.url %} active{% endif %}"
+                     {% if active_path == item.url %}aria-current="page"{% endif %}
+                     href="{{ item.url }}">
+                    {{- item.label -}}
+                    {%- if item.label == "Karten" and ticket_sale_open -%}
+                      <span class="soc-buy-badge">jetzt kaufen</span>
+                    {%- endif -%}
+                  </a>
+                </li>
+              {% endif %}
             {% endfor %}
           </ul>
           <ul class="navbar-nav ms-lg-auto soc-nav-member">
@@ -114,7 +140,64 @@
           }
         } catch (e) {}
         syncAria();
+        window.dispatchEvent(new Event("resize"));
       });
+    })();
+
+    (function () {
+      var vp = document.getElementById("soc-banner-viewport");
+      if (!vp) return;
+      var img = vp.querySelector("img");
+      var ratio = 0.45;
+      var expectedScrollTop = 0;
+
+      function applyRatio() {
+        var overflow = vp.scrollHeight - vp.clientHeight;
+        if (overflow > 0) {
+          expectedScrollTop = Math.round(overflow * ratio);
+          vp.scrollTop = expectedScrollTop;
+        } else {
+          expectedScrollTop = 0;
+        }
+      }
+
+      function recordUserRatio() {
+        var overflow = vp.scrollHeight - vp.clientHeight;
+        if (overflow > 0 && Math.abs(vp.scrollTop - expectedScrollTop) > 1) {
+          expectedScrollTop = vp.scrollTop;
+          ratio = Math.min(1, Math.max(0, vp.scrollTop / overflow));
+        }
+      }
+
+      vp.addEventListener("scroll", recordUserRatio, { passive: true });
+
+      if (typeof ResizeObserver !== "undefined") {
+        var ro = new ResizeObserver(applyRatio);
+        ro.observe(vp);
+        if (img) ro.observe(img);
+      } else {
+        window.addEventListener("resize", applyRatio);
+      }
+      if (img && !img.complete) {
+        img.addEventListener("load", applyRatio, { once: true });
+      }
+      applyRatio();
+
+      var dragging = false, startY = 0, startTop = 0;
+      vp.addEventListener("pointerdown", function (e) {
+        if (vp.scrollHeight <= vp.clientHeight || e.button !== 0) return;
+        dragging = true;
+        startY = e.clientY;
+        startTop = vp.scrollTop;
+        vp.setPointerCapture(e.pointerId);
+      });
+      vp.addEventListener("pointermove", function (e) {
+        if (!dragging) return;
+        vp.scrollTop = startTop - (e.clientY - startY);
+        recordUserRatio();
+      });
+      vp.addEventListener("pointerup", function () { dragging = false; });
+      vp.addEventListener("pointercancel", function () { dragging = false; });
     })();
   </script>
   {% block scripts_extra %}{% endblock %}

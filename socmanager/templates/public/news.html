@@ -1,6 +1,6 @@
 {% if news_limit is not defined %}{% extends "base.html" %}{% endif %}
 
-{% block title %}Aktuelles – Schwäbischer Oratorienchor{% endblock %}
+{% block title %}{% if news_limit is not defined %}Aktuelles – Schwäbischer Oratorienchor{% endif %}{% endblock %}
 
 {% block content -%}
 {% if news_limit is not defined %}
