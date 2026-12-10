@@ -1,4 +1,6 @@
-from flask import Blueprint, current_app, render_template, request
+from urllib.parse import urlencode
+
+from flask import Blueprint, abort, current_app, redirect, render_template, request
 
 from ..forms import NewsletterForm, NewsletterUnsubscribeForm
 
@@ -29,6 +31,27 @@ def choir() -> str:
 @bp.route("/head.html")
 def head() -> str:
     return render_template("public/head.html")
+
+
+@bp.route("/press.html")
+def press() -> str:
+    return render_template("public/press.html")
+
+
+@bp.route("/press")
+@bp.route("/press/")
+def press_root_redirect():
+    return redirect("/press.html")
+
+
+@bp.route("/press/<slug>.html")
+def press_article_redirect(slug: str):
+    if slug == "index":
+        return redirect("/press.html")
+    if not (slug.isascii() and slug.isalpha() and slug.islower()):
+        abort(404)
+    query = urlencode({"next": f"/member/wiki/press/{slug}"})
+    return redirect(f"/login.html?{query}")
 
 
 @bp.route("/tickets.html")

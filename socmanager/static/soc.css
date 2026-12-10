@@ -359,6 +359,12 @@ hr.minor {
   margin: 1.85rem 25%;
 }
 
+/* Press reviews list */
+.soc-press-list > li {
+  margin-bottom: 1.05rem;
+  line-height: 1.5;
+}
+
 /* "Aktuelles" mini-window box echoing the menu bar layout */
 .soc-news-box {
   border: 1.5px solid #9fa9b8;
