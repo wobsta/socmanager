@@ -43,6 +43,11 @@ def contact() -> str:
     return render_template("public/contact.html")
 
 
+@bp.route("/privacy.html")
+def privacy() -> str:
+    return render_template("public/privacy.html")
+
+
 @bp.route("/press")
 @bp.route("/press/")
 def press_root_redirect():
