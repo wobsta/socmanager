@@ -1,0 +1,17 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "socmanager"
+version = "2.0.0.dev0"
+description = "Website and member management software for Schwäbischer Oratorienchor e.V."
+readme = "README"
+requires-python = ">=3.12"
+dependencies = [
+    "flask>=3.1",
+    "pillow>=10.0",
+]
+
+[tool.setuptools.packages.find]
+include = ["socmanager*"]
