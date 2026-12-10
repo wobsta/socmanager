@@ -38,6 +38,11 @@ def press() -> str:
     return render_template("public/press.html")
 
 
+@bp.route("/contact.html")
+def contact() -> str:
+    return render_template("public/contact.html")
+
+
 @bp.route("/press")
 @bp.route("/press/")
 def press_root_redirect():
