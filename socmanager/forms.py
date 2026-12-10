@@ -1,8 +1,8 @@
 import re
 
 from flask_wtf import FlaskForm
-from wtforms import HiddenField, SelectField, StringField, SubmitField
-from wtforms.validators import DataRequired, Length, ValidationError
+from wtforms import HiddenField, PasswordField, SelectField, StringField, SubmitField
+from wtforms.validators import DataRequired, Length, Optional, ValidationError
 
 EMAIL_PATTERN = re.compile(
     r'^[a-zA-Z0-9!#$%&\\"*=?^\'()|~_\-.+/]+@([a-zA-Z0-9\-]+\.)+[a-zA-Z]{2,8}$'
@@ -42,3 +42,20 @@ class NewsletterForm(FlaskForm):
 class NewsletterUnsubscribeForm(FlaskForm):
     remove = HiddenField(validators=[DataRequired(), Length(max=320)])
     submit = SubmitField("Abbestellen")
+
+
+class LoginForm(FlaskForm):
+    login = StringField(
+        "Benutzername",
+        validators=[DataRequired(message="Notwendige Angabe."), Length(max=200)],
+    )
+    passwd = PasswordField(
+        "Passwort",
+        validators=[DataRequired(message="Notwendige Angabe."), Length(max=1024)],
+    )
+    next = HiddenField(validators=[Optional(), Length(max=500)])
+    submit = SubmitField("Login")
+
+
+class LogoutForm(FlaskForm):
+    logout = SubmitField("Ausloggen")
