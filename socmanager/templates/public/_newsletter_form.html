@@ -1,0 +1,45 @@
+<form action="/newsletter.html" method="post" class="my-4" novalidate>
+  {{ form.hidden_tag() }}
+
+  <div class="row mb-3 align-items-center">
+    <label for="{{ form.gender.id }}" class="col-sm-3 col-md-2 col-form-label fw-semibold">
+      {{ form.gender.label.text }}
+    </label>
+    <div class="col-sm-6 col-md-4 col-lg-3">
+      {{ form.gender(class="form-select" + (" is-invalid" if form.gender.errors else "")) }}
+      {% for err in form.gender.errors %}
+        <div class="invalid-feedback">{{ err }}</div>
+      {% endfor %}
+    </div>
+  </div>
+
+  <div class="row mb-3 align-items-center">
+    <label for="{{ form.name.id }}" class="col-sm-3 col-md-2 col-form-label fw-semibold">
+      {{ form.name.label.text }}
+    </label>
+    <div class="col-sm-9 col-md-7 col-lg-6">
+      {{ form.name(class="form-control" + (" is-invalid" if form.name.errors else ""), autocomplete="family-name") }}
+      {% for err in form.name.errors %}
+        <div class="invalid-feedback">{{ err }}</div>
+      {% endfor %}
+    </div>
+  </div>
+
+  <div class="row mb-3 align-items-center">
+    <label for="{{ form.email.id }}" class="col-sm-3 col-md-2 col-form-label fw-semibold">
+      {{ form.email.label.text }}
+    </label>
+    <div class="col-sm-9 col-md-7 col-lg-6">
+      {{ form.email(class="form-control" + (" is-invalid" if form.email.errors else ""), type="email", autocomplete="email") }}
+      {% for err in form.email.errors %}
+        <div class="invalid-feedback">{{ err }}</div>
+      {% endfor %}
+    </div>
+  </div>
+
+  <div class="row">
+    <div class="col-sm-9 offset-sm-3 col-md-7 offset-md-2">
+      {{ form.submit(class="btn btn-primary") }}
+    </div>
+  </div>
+</form>

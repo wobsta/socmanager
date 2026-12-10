@@ -199,6 +199,16 @@
       vp.addEventListener("pointerup", function () { dragging = false; });
       vp.addEventListener("pointercancel", function () { dragging = false; });
     })();
+
+    (function () {
+      document.querySelectorAll(".soc-email[data-u][data-d]").forEach(function (el) {
+        var addr = el.getAttribute("data-u") + "@" + el.getAttribute("data-d");
+        var link = document.createElement("a");
+        link.href = "mailto:" + addr;
+        link.textContent = addr;
+        el.replaceWith(link);
+      });
+    })();
   </script>
   {% block scripts_extra %}{% endblock %}
 </body>

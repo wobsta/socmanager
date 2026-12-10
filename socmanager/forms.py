@@ -1,0 +1,44 @@
+import re
+
+from flask_wtf import FlaskForm
+from wtforms import HiddenField, SelectField, StringField, SubmitField
+from wtforms.validators import DataRequired, Length, ValidationError
+
+EMAIL_PATTERN = re.compile(
+    r'^[a-zA-Z0-9!#$%&\\"*=?^\'()|~_\-.+/]+@([a-zA-Z0-9\-]+\.)+[a-zA-Z]{2,8}$'
+)
+
+
+def validate_email_list(form: FlaskForm, field: StringField) -> None:
+    raw = (field.data or "").strip()
+    if not raw:
+        return
+    for addr in raw.split(","):
+        if not EMAIL_PATTERN.match(addr.strip()):
+            raise ValidationError("Formatfehler in E-Mail-Adresse(n).")
+
+
+class NewsletterForm(FlaskForm):
+    gender = SelectField(
+        "Anrede",
+        choices=[("female", "Frau"), ("male", "Herr")],
+        validators=[DataRequired(message="Notwendige Angabe.")],
+    )
+    name = StringField(
+        "Nachname",
+        validators=[DataRequired(message="Notwendige Angabe."), Length(max=200)],
+    )
+    email = StringField(
+        "E-Mail",
+        validators=[
+            DataRequired(message="Notwendige Angabe."),
+            Length(max=320),
+            validate_email_list,
+        ],
+    )
+    submit = SubmitField("Rundschreiben abonnieren")
+
+
+class NewsletterUnsubscribeForm(FlaskForm):
+    remove = HiddenField(validators=[DataRequired(), Length(max=320)])
+    submit = SubmitField("Abbestellen")

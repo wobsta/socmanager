@@ -3,9 +3,13 @@ import os
 from pathlib import Path
 
 from flask import Flask, request
+from flask_wtf.csrf import CSRFProtect
+from markupsafe import Markup, escape
 from werkzeug.middleware.proxy_fix import ProxyFix
 
 from .config import DefaultConfig
+
+csrf = CSRFProtect()
 
 PUBLIC_MENU = (
     {"url": "/index.html", "label": "Startseite"},
@@ -43,6 +47,20 @@ def create_app(test_config: dict | None = None) -> Flask:
 
     if test_config is not None:
         app.config.update(test_config)
+
+    csrf.init_app(app)
+
+    def contact_email(address: str | None = None) -> Markup:
+        raw = address or app.config["FROM_EMAIL"]
+        user, domain = raw.split("@", 1)
+        u_esc = escape(user)
+        d_esc = escape(domain)
+        return Markup(
+            f'<span class="soc-email" data-u="{u_esc}" data-d="{d_esc}">'
+            f"<noscript>{u_esc} [at] {d_esc}</noscript></span>"
+        )
+
+    app.jinja_env.globals["contact_email"] = contact_email
 
     if not app.config.get("DEV", True):
         app.wsgi_app = ProxyFix(  # type: ignore[method-assign]

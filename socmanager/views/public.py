@@ -1,4 +1,6 @@
-from flask import Blueprint, render_template
+from flask import Blueprint, current_app, render_template, request
+
+from ..forms import NewsletterForm, NewsletterUnsubscribeForm
 
 bp = Blueprint("public", __name__)
 
@@ -17,4 +19,32 @@ def news() -> str:
 @bp.route("/project.html")
 def project() -> str:
     return render_template("public/project.html")
+
+
+@bp.route("/tickets.html")
+def tickets() -> str:
+    if current_app.config.get("SALE_TEMPORARILY_CLOSED", False):
+        return render_template("public/tickets_closed.html")
+    form = NewsletterForm()
+    return render_template("public/tickets_info.html", form=form)
+
+
+@bp.route("/newsletter.html", methods=["GET", "POST"])
+def newsletter() -> str:
+    remove_email = request.values.get("remove", "").strip()
+    if remove_email:
+        unsub_form = NewsletterUnsubscribeForm(remove=remove_email)
+        if request.method == "POST" and unsub_form.validate_on_submit():
+            # TODO(db): Delete matching entry from newsletter table once DB is connected.
+            return render_template("public/newsletter_removed.html")
+        return render_template(
+            "public/newsletter_remove.html", form=unsub_form, email=remove_email
+        )
+
+    form = NewsletterForm()
+    if form.validate_on_submit():
+        # TODO(db): Persist newsletter subscription in DB once SQLAlchemy is connected.
+        return render_template("public/newsletter_ok.html")
+    return render_template("public/newsletter.html", form=form)
+
 

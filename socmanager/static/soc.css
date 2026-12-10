@@ -15,6 +15,23 @@
   --bs-link-hover-color-rgb: 21, 40, 102;
 }
 
+.btn-primary {
+  --bs-btn-bg: var(--soc-blue);
+  --bs-btn-border-color: var(--soc-blue);
+  --bs-btn-hover-bg: var(--soc-blue-dark);
+  --bs-btn-hover-border-color: var(--soc-blue-dark);
+  --bs-btn-active-bg: var(--soc-blue-dark);
+  --bs-btn-active-border-color: var(--soc-blue-dark);
+  --bs-btn-disabled-bg: var(--soc-blue);
+  --bs-btn-disabled-border-color: var(--soc-blue);
+}
+
+.form-control:focus,
+.form-select:focus {
+  border-color: rgba(30, 57, 143, 0.55);
+  box-shadow: 0 0 0 0.2rem rgba(30, 57, 143, 0.2);
+}
+
 body {
   margin: 0;
   background-color: #ffffff;
