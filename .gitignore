@@ -1,4 +1,11 @@
-*.pyc
+__pycache__/
+*.py[cod]
+.venv/
+*.egg-info/
+build/
+dist/
+instance/
+secrets.py
 init
 static/buy_now.psd
 Makefile
