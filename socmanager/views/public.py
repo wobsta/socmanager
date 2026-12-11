@@ -14,7 +14,12 @@ from flask import (
 from sqlalchemy import delete, select
 from sqlalchemy.orm import selectinload
 
-from ..auth import authenticate_member, clear_login_cookie, set_login_cookie
+from ..auth import (
+    authenticate_member,
+    clear_login_cookie,
+    is_member_login_allowed,
+    set_login_cookie,
+)
 from ..db import get_db
 from ..forms import (
     LoginForm,
@@ -206,7 +211,7 @@ def magic_link():
         if (
             link is not None
             and datetime.date.today() <= link.entrance.expire
-            and link.member.is_active
+            and is_member_login_allowed(link.member)
         ):
             target = (
                 link.entrance.url

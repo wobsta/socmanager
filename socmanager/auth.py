@@ -69,6 +69,14 @@ def parse_soclogin_cookie(raw_cookie: str | None) -> int | None:
     return member_id
 
 
+def is_member_login_allowed(member: Member | None) -> bool:
+    if member is None or not member.is_active:
+        return False
+    if current_app.config.get("ADMIN_ONLY_LOGIN", True) and not member.is_admin:
+        return False
+    return True
+
+
 def get_current_member() -> Member | None:
     if "current_member_loaded" in g:
         return g.current_member
@@ -87,7 +95,7 @@ def get_current_member() -> Member | None:
         .options(selectinload(Member.tags))
         .where(Member.id == member_id)
     )
-    if member is None or not member.is_active:
+    if not is_member_login_allowed(member):
         return None
 
     g.current_member = member
@@ -101,8 +109,9 @@ def authenticate_member(login_name: str, raw_password: str) -> Member | None:
         .options(selectinload(Member.tags))
         .where(Member.login == login_name)
     )
-    if member is None or not member.is_active:
+    if not is_member_login_allowed(member):
         return None
+    assert member is not None
 
     valid, needs_upgrade = verify_password(raw_password, member.salt, member.passwd)
     if not valid:
