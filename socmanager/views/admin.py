@@ -471,15 +471,15 @@ def recordings_mark_paid() -> Response:
     now = datetime.datetime.now()
     marked = 0
 
-    if batch in ("frst", "all"):
+    if batch == "frst":
         for item in snapshot.open_frst:
             item.subscription.payed = now
             marked += 1
-    if batch in ("rcur", "all"):
+    elif batch == "rcur":
         for item in snapshot.open_rcur:
             item.subscription.payed = now
             marked += 1
-    if batch in ("recording", "all"):
+    elif batch == "recording":
         for item in snapshot.open_recordings:
             item.recording.payed = now
             marked += 1

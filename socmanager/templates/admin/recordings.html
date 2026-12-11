@@ -121,23 +121,6 @@
         IBAN: <code>{{ creditor.iban }}</code> (<code>{{ creditor.bic }}</code>)
       </div>
     </form>
-
-    {% if total_open_count > 0 %}
-    <div class="mt-3 pt-3 border-top d-flex flex-wrap justify-content-between align-items-center gap-2">
-      <span class="small text-muted">
-        Nach erfolgreichem Bank-Upload können die Pakete einzeln unten oder gesamt als eingezogen markiert werden:
-      </span>
-      <form action="{{ url_for('admin.recordings_mark_paid') }}"
-            method="post"
-            onsubmit="return confirm('Alle {{ total_open_count }} offenen Lastschrift-Positionen als eingezogen (payed) markieren?');">
-        {{ mark_paid_form.csrf_token }}
-        <input type="hidden" name="batch" value="all">
-        <button type="submit" class="btn btn-sm btn-outline-success">
-          Alle {{ total_open_count }} offenen Positionen als eingezogen markieren
-        </button>
-      </form>
-    </div>
-    {% endif %}
   </div>
 </section>
 

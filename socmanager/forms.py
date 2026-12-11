@@ -99,7 +99,7 @@ class MarkPaidForm(FlaskForm):
     batch = HiddenField(
         validators=[
             DataRequired(),
-            AnyOf(["frst", "rcur", "recording", "all"]),
+            AnyOf(["frst", "rcur", "recording"]),
         ]
     )
 

@@ -432,6 +432,10 @@ html.soc-fullscreen .soc-fullscreen-brand {
   margin-bottom: 0.4rem;
 }
 
+.btn code {
+  color: inherit;
+}
+
 /* Definition lists (e.g. soloists & orchestra on project.html) */
 .soc-content [id] {
   scroll-margin-top: 0.75rem;
