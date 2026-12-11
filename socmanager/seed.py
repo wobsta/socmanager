@@ -74,9 +74,9 @@ PROJECT_TAGS: tuple[tuple[str, str, str | None], ...] = (
     ("Verdi", "Giuseppe Verdi: Messa da Requiem (Frühjahr 2024)", "verdi"),
     ("zelenkabach", "J. D. Zelenka: Magnificat / J. S. Bach: WO I-III (Herbst 2024)", "zelenkabach"),
     ("Elias3", "Felix Mendelssohn Bartholdy: Elias (Frühjahr 2025)", "elias3"),
-    ("Gerontius", "Edward Elgar: The Dream of Gerontius (Herbst 2025)", "gerontius"),
-    ("brahmsschubert", "J. Brahms: Schicksalslied / F. Schubert: Messe Es-Dur (Frühjahr 2026)", "brahmsschubert"),
-    ("nachtliedperi", "Robert Schumann: Nachtlied / Das Paradies und die Peri (Herbst 2026)", "nachtliedperi"),
+    ("Gerontius", "Edward Elgar: The Dream of Gerontius (Herbst 2025)", "20251123_elgar_gerontius"),
+    ("brahmsschubert", "J. Brahms: Schicksalslied / F. Schubert: Messe Es-Dur (Frühjahr 2026)", "20260426_brahms_schubert"),
+    ("nachtliedperi", "Robert Schumann: Nachtlied / Das Paradies und die Peri (Herbst 2026)", "20261120_schumann_nachtlied_peri"),
 )
 
 FEMALE_FIRST = (

@@ -137,7 +137,7 @@ def _load_billing_snapshot(session: Session, billing_year: int) -> BillingSnapsh
     eligible_renewals: list[tuple[Member, datetime.date]] = []
     for member in active_subscribers:
         m_subs = subs_by_member.get(member.id, [])
-        if not m_subs:
+        if not m_subs or not (member.subscription_iban or "").strip():
             continue
         earliest_dt = m_subs[0].created
         if earliest_dt.year >= billing_year:
@@ -159,7 +159,7 @@ def _load_billing_snapshot(session: Session, billing_year: int) -> BillingSnapsh
 
     open_recordings: list[OpenRecordingItem] = []
     for rec in raw_open_recs:
-        slug = (rec.tag.recording or rec.tag.name).strip()
+        slug = rec.tag.name.strip().lower()
         title = (rec.tag.description or rec.tag.name).split(" (")[0]
         open_recordings.append(
             OpenRecordingItem(

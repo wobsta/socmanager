@@ -388,7 +388,7 @@
               {% for rec in snapshot.recent_paid_recs %}
               <tr>
                 <td>{{ rec.member.lastname }}, {{ rec.member.firstname }} (<code>m{{ rec.member_id }}</code>)</td>
-                <td><code>{{ rec.tag.recording or rec.tag.name }}</code></td>
+                <td><code>{{ rec.tag.name.lower() }}</code></td>
                 <td>{{ rec.payed.strftime("%Y-%m-%d") if rec.payed else "–" }}</td>
                 <td class="text-end">{{ rec.amount }},00 €</td>
               </tr>
