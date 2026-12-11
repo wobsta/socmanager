@@ -26,15 +26,15 @@ def create_app(test_config: dict | None = None) -> Flask:
     app = Flask(__name__)
     app.config.from_object(DefaultConfig)
 
-    secrets_file = Path(app.config["BASE_DIR"]) / "secrets.py"
-    if secrets_file.is_file():
-        app.config.from_pyfile(secrets_file)
+    if test_config is None:
+        secrets_file = Path(app.config["BASE_DIR"]) / "secrets.py"
+        if secrets_file.is_file():
+            app.config.from_pyfile(secrets_file)
 
-    settings_env = os.environ.get("SOCMANAGER_SETTINGS")
-    if settings_env:
-        app.config.from_pyfile(settings_env)
-
-    if test_config is not None:
+        settings_env = os.environ.get("SOCMANAGER_SETTINGS")
+        if settings_env:
+            app.config.from_pyfile(settings_env)
+    else:
         app.config.update(test_config)
 
     csrf.init_app(app)

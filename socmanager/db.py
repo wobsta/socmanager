@@ -26,8 +26,10 @@ def get_engine(app: Flask | None = None) -> Engine:
 
 def get_db() -> Session:
     if "db_session" not in g:
-        get_engine()
-        factory = current_app.extensions["sqlalchemy_session_factory"]
+        factory = current_app.extensions.get("sqlalchemy_session_factory")
+        if factory is None:
+            get_engine()
+            factory = current_app.extensions["sqlalchemy_session_factory"]
         g.db_session = factory()
     return g.db_session
 
