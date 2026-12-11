@@ -25,7 +25,7 @@ def index() -> str:
         .join(Circular)
         .options(selectinload(Message.circular))
         .where(Message.member_id == member.id)
-        .order_by(desc(Circular.instance_order))
+        .order_by(desc(Circular.created), desc(Circular.id))
     ).all()
     unread_circulars = [m.circular for m in messages if m.access_by is None]
     read_circulars = [m.circular for m in messages if m.access_by is not None]

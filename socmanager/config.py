@@ -9,6 +9,7 @@ class DefaultConfig:
     SOC_COOKIE_NAME = "soclogin"
     FROM_EMAIL = "info@schwaebischer-oratorienchor.de"
     DEV = True
+    UPGRADE_LEGACY_PASSWORDS = False
     TICKET_SALE_OPEN = False
     SUBSCRIPTION_INITIAL = 50
     SUBSCRIPTION_ANNUAL = 20

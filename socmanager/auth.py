@@ -108,7 +108,7 @@ def authenticate_member(login_name: str, raw_password: str) -> Member | None:
     if not valid:
         return None
 
-    if needs_upgrade:
+    if needs_upgrade and current_app.config.get("UPGRADE_LEGACY_PASSWORDS", False):
         member.salt, member.passwd = hash_password_scrypt(raw_password)
         session.commit()
 
