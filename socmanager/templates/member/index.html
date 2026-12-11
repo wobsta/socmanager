@@ -1,0 +1,95 @@
+{% extends "base.html" %}
+
+{% block title %}Mitgliederbereich – Schwäbischer Oratorienchor{% endblock %}
+
+{% block content %}
+<h1>Willkommen {{ member.firstname }} {{ member.lastname }}</h1>
+
+{% if member.is_admin %}
+  <p>Du bist als <strong>Administrator</strong> in der Mitgliederliste des Schwäbischen Oratorienchors geführt und hast über das rote Verwaltungsmenü direkten Zugriff auf die Chorverwaltung.</p>
+{% elif member.is_verein %}
+  <p>Du bist als <strong>Vereinsmitglied</strong> in der Mitgliederliste des Schwäbischen Oratorienchors geführt.</p>
+{% else %}
+  <p>Du bist als <strong>aktives Mitglied</strong> in der Mitgliederliste des Schwäbischen Oratorienchors geführt.</p>
+{% endif %}
+
+<dl>
+  <dt>Deine Mitgliederdaten:</dt>
+  <dd>
+    <p class="mb-1">
+      <strong>Adresse:</strong>
+      {% set addr = [member.street, (member.zip ~ ' ' ~ member.city).strip()] | select | list %}
+      {{ addr | join(', ') if addr else 'Keine Daten vorhanden.' }}
+    </p>
+    <p class="mb-1">
+      <strong>Kontakt:</strong>
+      {% set contact = [member.phone, member.email] | select | list %}
+      {{ contact | join(', ') if contact else 'Keine Daten vorhanden.' }}
+      {% if member.email and member.email_private %}
+        <span class="text-muted">(E-Mail auf der Chorliste versteckt)</span>
+      {% endif %}
+    </p>
+    <p class="mb-2">
+      <strong>Geburtstag:</strong>
+      {{ member.birthday.strftime("%d.%m.%Y") if member.birthday else 'Keine Daten vorhanden.' }}
+      {% if member.birthday and member.birthday_private %}
+        <span class="text-muted">(auf der Chorliste versteckt)</span>
+      {% endif %}
+    </p>
+    <p class="mb-1">
+      <strong>Tags:</strong>
+      {% if visible_tags %}
+        {{ visible_tags | map(attribute='name') | join(', ') }}
+        (<a href="/member/tags.html">Details anzeigen</a>)
+      {% else %}
+        Keine sichtbaren Tags.
+      {% endif %}
+    </p>
+  </dd>
+
+  <dt id="chorbriefe">Chorbriefe:</dt>
+  <dd class="mb-0">
+    {% if unread_circulars %}
+      <p class="mb-2">
+        {% if unread_circulars | length > 1 %}
+          Du hast <strong>{{ unread_circulars | length }} ungelesene Chorbriefe</strong>:
+        {% else %}
+          Du hast <strong>einen ungelesenen Chorbrief</strong>:
+        {% endif %}
+      </p>
+      <ul class="mb-3">
+        {% for circ in unread_circulars %}
+          <li>
+            <a href="/member/message/{{ circ.name }}/show.html">
+              {{ circ.title }}{% if circ.created %} vom {{ circ.created.strftime("%d.%m.%Y") }}{% endif %}
+            </a>
+          </li>
+        {% endfor %}
+      </ul>
+    {% else %}
+      <p class="mb-2">Du hast keine ungelesenen Chorbriefe.</p>
+    {% endif %}
+
+    {% if read_circulars %}
+      <details>
+        <summary class="text-primary" style="cursor: pointer;">
+          {% if read_circulars | length > 1 %}
+            {{ read_circulars | length }} gelesene Chorbriefe im Archiv anzeigen
+          {% else %}
+            1 gelesenen Chorbrief im Archiv anzeigen
+          {% endif %}
+        </summary>
+        <ul class="mt-2 mb-0">
+          {% for circ in read_circulars %}
+            <li>
+              <a href="/member/message/{{ circ.name }}/show.html">
+                {{ circ.title }}{% if circ.created %} vom {{ circ.created.strftime("%d.%m.%Y") }}{% endif %}
+              </a>
+            </li>
+          {% endfor %}
+        </ul>
+      </details>
+    {% endif %}
+  </dd>
+</dl>
+{% endblock %}

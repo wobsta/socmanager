@@ -74,16 +74,20 @@ def create_app(test_config: dict | None = None) -> Flask:
 
     @app.context_processor
     def inject_layout_context() -> dict:
+        from .auth import get_current_member
+
         active_path = "/index.html" if request.path == "/" else request.path
         return {
             "public_menu": PUBLIC_MENU,
             "active_path": active_path,
-            "member": None,
+            "member": get_current_member(),
             "ticket_sale_open": bool(app.config.get("TICKET_SALE_OPEN", False)),
             "current_year": date.today().year,
         }
 
+    from .views.member import bp as member_bp
     from .views.public import bp as public_bp
 
     app.register_blueprint(public_bp)
+    app.register_blueprint(member_bp)
     return app

@@ -1,0 +1,16 @@
+{% extends "base.html" %}
+
+{% block title %}{{ circular.title }} – Schwäbischer Oratorienchor{% endblock %}
+
+{% block content %}
+<h1>{{ circular.title }}</h1>
+{% if circular.created %}
+  <p class="text-muted small">Vom {{ circular.created.strftime("%d.%m.%Y") }}</p>
+{% endif %}
+
+<div class="my-3">
+  {{ circular.html | safe }}
+</div>
+
+<p class="mt-4 mb-0"><a href="/member/index.html">Zurück zur Mitgliederübersicht</a></p>
+{% endblock %}

@@ -1,0 +1,18 @@
+{% extends "base.html" %}
+
+{% block title %}Deine Tags – Schwäbischer Oratorienchor{% endblock %}
+
+{% block content %}
+<h1>Deine Tags</h1>
+
+{% if visible_tags %}
+  <dl class="mb-0">
+    {% for tag in visible_tags %}
+      <dt>{{ tag.name }}</dt>
+      <dd>{{ tag.description or "–" }}</dd>
+    {% endfor %}
+  </dl>
+{% else %}
+  <p class="mb-0">Keine sichtbaren Tags hinterlegt.</p>
+{% endif %}
+{% endblock %}

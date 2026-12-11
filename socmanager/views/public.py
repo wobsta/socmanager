@@ -1,3 +1,4 @@
+import datetime
 import time
 from urllib.parse import urlencode, urlsplit
 
@@ -10,13 +11,18 @@ from flask import (
     render_template,
     request,
 )
+from sqlalchemy import delete, select
+from sqlalchemy.orm import selectinload
 
+from ..auth import authenticate_member, clear_login_cookie, set_login_cookie
+from ..db import get_db
 from ..forms import (
     LoginForm,
     LogoutForm,
     NewsletterForm,
     NewsletterUnsubscribeForm,
 )
+from ..models import Instance, Link, Member, Newsletter
 
 bp = Blueprint("public", __name__)
 
@@ -86,13 +92,29 @@ def tickets() -> str:
     return render_template("public/tickets_info.html", form=form)
 
 
+def _get_instance() -> Instance | None:
+    session = get_db()
+    return session.scalar(
+        select(Instance).where(Instance.name == current_app.config["INSTANCE_NAME"])
+    )
+
+
 @bp.route("/newsletter.html", methods=["GET", "POST"])
 def newsletter() -> str:
     remove_email = request.values.get("remove", "").strip()
     if remove_email:
         unsub_form = NewsletterUnsubscribeForm(remove=remove_email)
         if request.method == "POST" and unsub_form.validate_on_submit():
-            # TODO(db): Delete matching entry from newsletter table once DB is connected.
+            session = get_db()
+            inst = _get_instance()
+            if inst is not None:
+                session.execute(
+                    delete(Newsletter).where(
+                        Newsletter.instance_id == inst.id,
+                        Newsletter.email == unsub_form.remove.data.strip(),
+                    )
+                )
+                session.commit()
             return render_template("public/newsletter_removed.html")
         return render_template(
             "public/newsletter_remove.html", form=unsub_form, email=remove_email
@@ -100,7 +122,25 @@ def newsletter() -> str:
 
     form = NewsletterForm()
     if form.validate_on_submit():
-        # TODO(db): Persist newsletter subscription in DB once SQLAlchemy is connected.
+        session = get_db()
+        inst = _get_instance()
+        if inst is not None:
+            email_val = (form.email.data or "").strip()
+            session.execute(
+                delete(Newsletter).where(
+                    Newsletter.instance_id == inst.id,
+                    Newsletter.email == email_val,
+                )
+            )
+            session.add(
+                Newsletter(
+                    gender=form.gender.data,
+                    name=(form.name.data or "").strip(),
+                    email=email_val,
+                    instance_id=inst.id,
+                )
+            )
+            session.commit()
         return render_template("public/newsletter_ok.html")
     return render_template("public/newsletter.html", form=form)
 
@@ -127,7 +167,13 @@ def login():
     failed = False
 
     if form.validate_on_submit():
-        # TODO(db): Verify member credentials against PostgreSQL and set soclogin cookie.
+        member = authenticate_member(
+            (form.login.data or "").strip(), form.passwd.data or ""
+        )
+        if member is not None:
+            target = form.next.data if is_safe_next_url(form.next.data or "") else ""
+            resp = make_response(redirect(target or "/member/index.html"))
+            return set_login_cookie(resp, member)
         if not current_app.testing:
             time.sleep(1)
         failed = True
@@ -141,13 +187,37 @@ def logout():
     if not form.validate_on_submit():
         abort(400)
     resp = make_response(render_template("public/logout.html"))
-    resp.delete_cookie(current_app.config["SOC_COOKIE_NAME"])
-    return resp
+    return clear_login_cookie(resp)
 
 
 @bp.route("/link.html")
 def magic_link():
-    # TODO(db): Look up Entrance/Link by uuid in PostgreSQL and set soclogin cookie.
+    uuid_val = request.args.get("uuid", "").strip()
+    if uuid_val:
+        session = get_db()
+        link = session.scalar(
+            select(Link)
+            .options(
+                selectinload(Link.entrance),
+                selectinload(Link.member).selectinload(Member.tags),
+            )
+            .where(Link.uuid == uuid_val)
+        )
+        if (
+            link is not None
+            and datetime.date.today() <= link.entrance.expire
+            and link.member.is_active
+        ):
+            target = (
+                link.entrance.url
+                if is_safe_next_url(link.entrance.url)
+                else "/member/index.html"
+            )
+            resp = make_response(redirect(target))
+            return set_login_cookie(resp, link.member)
+
+    if not current_app.testing:
+        time.sleep(1)
     form = LoginForm()
     return render_template("public/login.html", form=form, failed=True, press=False)
 
@@ -155,13 +225,3 @@ def magic_link():
 @bp.route("/member")
 def member_add_slash():
     return redirect("/member/")
-
-
-@bp.route("/member/")
-@bp.route("/member/<path:subpath>")
-def member_requires_login(subpath: str = ""):
-    # TODO(db): Serve member area views once authenticated against PostgreSQL.
-    query = urlencode({"next": request.path})
-    return redirect(f"/login.html?{query}")
-
-

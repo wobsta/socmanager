@@ -100,13 +100,91 @@
           </ul>
           <ul class="navbar-nav ms-lg-auto soc-nav-member">
             <li class="nav-item">
-              <a class="nav-link{% if active_path.startswith('/member/') %} active{% endif %}"
+              <a class="nav-link{% if active_path.startswith('/member/') and not active_path.startswith('/member/admin/') %} active{% endif %}"
                  href="/member/index.html">Mitglieder</a>
             </li>
           </ul>
         </div>
       </div>
     </nav>
+
+    {% if member %}
+    <nav class="soc-subbar soc-member-bar" aria-label="Mitgliedernavigation">
+      <ul class="soc-subbar-list">
+        <li>
+          <a class="soc-subbar-link{% if active_path in ('/member/', '/member/index.html', '/member/tags.html') or active_path.startswith('/member/message/') %} active{% endif %}"
+             href="/member/index.html">Übersicht</a>
+        </li>
+        <li>
+          <a class="soc-subbar-link{% if active_path in ('/member/data.html', '/member/access.html') %} active{% endif %}"
+             href="/member/data.html">Meine Daten</a>
+        </li>
+        <li>
+          <a class="soc-subbar-link{% if active_path.startswith('/member/recording') or active_path == '/member/subscription_form.html' %} active{% endif %}"
+             href="/member/recordings.html">Aufnahmen</a>
+        </li>
+        <li>
+          <a class="soc-subbar-link{% if active_path.startswith('/member/photos') %} active{% endif %}"
+             href="/member/photos.html">Fotos</a>
+        </li>
+        <li>
+          <a class="soc-subbar-link" href="/member/wiki/">Mitglieder-Wiki</a>
+        </li>
+        {% if member.is_verein %}
+        <li>
+          <a class="soc-subbar-link" href="/member/verein/">Vereins-Wiki</a>
+        </li>
+        {% endif %}
+        <li>
+          <a class="soc-subbar-link{% if active_path == '/member/privacy.html' %} active{% endif %}"
+             href="/member/privacy.html">Datenschutz</a>
+        </li>
+      </ul>
+      <div class="soc-subbar-user">
+        <span class="soc-subbar-username">{{ member.firstname }} {{ member.lastname }}</span>
+        <form action="/logout.html" method="post" class="d-inline">
+          <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+          <button type="submit" class="soc-logout-btn">Ausloggen</button>
+        </form>
+      </div>
+    </nav>
+    {% endif %}
+
+    {% if member and member.is_admin %}
+    <nav class="soc-subbar soc-admin-bar" aria-label="Chorverwaltung">
+      <span class="soc-admin-label">Verwaltung:</span>
+      <ul class="soc-subbar-list">
+        <li>
+          <a class="soc-subbar-link{% if active_path == '/member/admin/members.html' or (active_path.startswith('/member/admin/member/') and not active_path.endswith('/changes.html')) %} active{% endif %}"
+             href="/member/admin/members.html">Mitglieder</a>
+        </li>
+        <li>
+          <a class="soc-subbar-link{% if active_path == '/member/admin/tags.html' or active_path.startswith('/member/admin/tag/') %} active{% endif %}"
+             href="/member/admin/tags.html">Tags</a>
+        </li>
+        <li>
+          <a class="soc-subbar-link{% if active_path.startswith('/member/admin/tickets') %} active{% endif %}"
+             href="/member/admin/tickets.html">Kartenverkauf</a>
+        </li>
+        <li>
+          <a class="soc-subbar-link{% if active_path == '/member/admin/circulars.html' or active_path.startswith('/member/admin/circular/') %} active{% endif %}"
+             href="/member/admin/circulars.html">Chorbriefe</a>
+        </li>
+        <li>
+          <a class="soc-subbar-link{% if active_path == '/member/admin/links.html' or active_path.startswith('/member/admin/link/') %} active{% endif %}"
+             href="/member/admin/links.html">Zugangslinks</a>
+        </li>
+        <li>
+          <a class="soc-subbar-link{% if active_path.startswith('/member/admin/recordings') %} active{% endif %}"
+             href="/member/admin/recordings.html">Aufnahmen-Abrechnung</a>
+        </li>
+        <li>
+          <a class="soc-subbar-link{% if active_path == '/member/admin/member/changes.html' %} active{% endif %}"
+             href="/member/admin/member/changes.html">Änderungen</a>
+        </li>
+      </ul>
+    </nav>
+    {% endif %}
 
     <main class="soc-box">
       <div class="soc-content">
