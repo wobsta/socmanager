@@ -50,6 +50,10 @@ def create_app(test_config: dict | None = None) -> Flask:
 
     csrf.init_app(app)
 
+    from . import db
+
+    db.init_app(app)
+
     def contact_email(address: str | None = None) -> Markup:
         raw = address or app.config["FROM_EMAIL"]
         user, domain = raw.split("@", 1)

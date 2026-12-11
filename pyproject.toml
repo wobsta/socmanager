@@ -9,9 +9,12 @@ description = "Website and member management software for Schwäbischer Oratorie
 readme = "README"
 requires-python = ">=3.12"
 dependencies = [
+    "alembic>=1.14",
     "flask>=3.1",
     "flask-wtf>=1.2",
     "pillow>=10.0",
+    "psycopg[binary]>=3.2",
+    "sqlalchemy>=2.0",
 ]
 
 [tool.setuptools.packages.find]
