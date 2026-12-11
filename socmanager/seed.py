@@ -476,6 +476,69 @@ def seed_database(reset: bool = False) -> dict[str, int]:
                 )
             )
 
+        # Seed 2 settled 2025 recording orders (>14 days ago, bank data ready for cleanup)
+        # and 1 recently settled order (<14 days ago, must NOT be offered for cleanup yet)
+        settled_orders = [
+            (
+                active_members[15],
+                tags_by_name["zelenkabach"],
+                datetime.datetime(2025, 5, 26, 14, 0),
+                datetime.datetime(2025, 12, 30, 12, 0),
+            ),
+            (
+                active_members[16],
+                tags_by_name["Elias3"],
+                datetime.datetime(2025, 10, 26, 18, 30),
+                datetime.datetime(2025, 12, 30, 12, 0),
+            ),
+            (
+                active_members[17],
+                tags_by_name["Verdi"],
+                datetime.datetime.now() - datetime.timedelta(days=10),
+                datetime.datetime.now() - datetime.timedelta(days=3),
+            ),
+        ]
+        for acct_idx, (buyer, rtag, created_dt, payed_dt) in enumerate(
+            settled_orders, start=4001
+        ):
+            session.add(
+                Recording(
+                    member_id=buyer.id,
+                    tag_id=rtag.id,
+                    account_holder=f"{buyer.firstname} {buyer.lastname}",
+                    account_iban=make_german_iban(acct_idx),
+                    account_bic="BYLADEM1MLM",
+                    amount=10,
+                    created=created_dt,
+                    payed=payed_dt,
+                )
+            )
+
+        # Seed 1 ended/cancelled former subscriber (subscription_active=False, last paid >14 days ago,
+        # bank details still stored -> ready for bank-data cleanup)
+        former_sub = active_members[18]
+        former_sub.subscription_active = False
+        former_sub.subscription_holder = f"{former_sub.firstname} {former_sub.lastname}"
+        former_sub.subscription_iban = make_german_iban(5001)
+        former_sub.subscription_bic = "BYLADEM1MLM"
+        former_sub.subscription_pw = None
+        session.add(
+            Subscription(
+                member_id=former_sub.id,
+                amount=50,
+                created=datetime.datetime(2024, 10, 12, 16, 0),
+                payed=datetime.datetime(2024, 12, 30, 12, 0),
+            )
+        )
+        session.add(
+            Subscription(
+                member_id=former_sub.id,
+                amount=20,
+                created=datetime.datetime(2025, 12, 20, 10, 0),
+                payed=datetime.datetime(2025, 12, 30, 12, 0),
+            )
+        )
+
         # Seed 2 sample circulars + magic link + sample newsletter subscribers
         circ1 = Circular(
             name="einladung-missasolemnis-2027",

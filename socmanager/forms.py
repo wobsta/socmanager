@@ -104,6 +104,15 @@ class MarkPaidForm(FlaskForm):
     )
 
 
+class CleanupBankDataForm(FlaskForm):
+    target = HiddenField(
+        validators=[
+            DataRequired(),
+            AnyOf(["subscriptions", "recordings"]),
+        ]
+    )
+
+
 class SendPrenotifyForm(FlaskForm):
     collection_date = DateField(
         "Fälligkeitsdatum (ReqdColltnDt)",

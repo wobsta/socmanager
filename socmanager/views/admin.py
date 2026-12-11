@@ -16,12 +16,13 @@ from flask import (
     request,
     url_for,
 )
-from sqlalchemy import desc, select
+from sqlalchemy import desc, or_, select
 from sqlalchemy.orm import Session, selectinload
 
 from ..auth import admin_required
 from ..db import get_db
 from ..forms import (
+    CleanupBankDataForm,
     GenerateRenewalsForm,
     MarkPaidForm,
     SendPrenotifyForm,
@@ -65,6 +66,8 @@ class BillingSnapshot:
     open_frst: list[OpenSubscriptionItem]
     open_rcur: list[OpenSubscriptionItem]
     open_recordings: list[OpenRecordingItem]
+    cleanable_subscriptions: list[tuple[Member, datetime.datetime]]
+    cleanable_recordings: list[Recording]
     recent_paid_subs: list[Subscription]
     recent_paid_recs: list[Recording]
 
@@ -172,6 +175,48 @@ def _load_billing_snapshot(session: Session, billing_year: int) -> BillingSnapsh
             )
         )
 
+    retention_days = int(current_app.config.get("BANK_CLEANUP_RETENTION_DAYS", 14))
+    cleanup_cutoff = datetime.datetime.now() - datetime.timedelta(days=retention_days)
+
+    cleanable_subscriptions: list[tuple[Member, datetime.datetime]] = []
+    for m_subs in subs_by_member.values():
+        sub_member = m_subs[0].member
+        if sub_member.subscription_active:
+            continue
+        if any(s.payed is None for s in m_subs):
+            continue
+        last_payed = max(s.payed for s in m_subs if s.payed is not None)
+        if last_payed > cleanup_cutoff:
+            continue
+        has_bank = bool(
+            (sub_member.subscription_holder or "").strip()
+            or (sub_member.subscription_iban or "").strip()
+            or (sub_member.subscription_bic or "").strip()
+        )
+        if not has_bank:
+            continue
+        cleanable_subscriptions.append((sub_member, last_payed))
+    cleanable_subscriptions.sort(
+        key=lambda item: (item[0].lastname, item[0].firstname, item[0].id)
+    )
+
+    cleanable_recordings = list(
+        session.scalars(
+            select(Recording)
+            .options(selectinload(Recording.member), selectinload(Recording.tag))
+            .where(
+                Recording.payed.is_not(None),
+                Recording.payed <= cleanup_cutoff,
+                or_(
+                    Recording.account_holder != "",
+                    Recording.account_iban != "",
+                    Recording.account_bic != "",
+                ),
+            )
+            .order_by(Recording.payed, Recording.id)
+        ).all()
+    )
+
     recent_paid_subs = list(
         session.scalars(
             select(Subscription)
@@ -198,6 +243,8 @@ def _load_billing_snapshot(session: Session, billing_year: int) -> BillingSnapsh
         open_frst=open_frst,
         open_rcur=open_rcur,
         open_recordings=open_recordings,
+        cleanable_subscriptions=cleanable_subscriptions,
+        cleanable_recordings=cleanable_recordings,
         recent_paid_subs=recent_paid_subs,
         recent_paid_recs=recent_paid_recs,
     )
@@ -300,6 +347,7 @@ def recordings_billing() -> str:
     renewals_form = GenerateRenewalsForm(billing_year=billing_year)
     sepa_form = SepaExportForm(collection_date=coll_date)
     mark_paid_form = MarkPaidForm()
+    cleanup_form = CleanupBankDataForm()
     today_stamp = datetime.date.today().strftime("%Y%m%d")
 
     return render_template(
@@ -309,9 +357,13 @@ def recordings_billing() -> str:
         renewals_form=renewals_form,
         sepa_form=sepa_form,
         mark_paid_form=mark_paid_form,
+        cleanup_form=cleanup_form,
         collection_date=coll_date,
         today_stamp=today_stamp,
         annual_amount=current_app.config["SUBSCRIPTION_ANNUAL"],
+        retention_days=int(
+            current_app.config.get("BANK_CLEANUP_RETENTION_DAYS", 14)
+        ),
         mask_iban=mask_iban,
     )
 
@@ -489,6 +541,51 @@ def recordings_mark_paid() -> Response:
         flash(f"{marked} Lastschrift-Position(en) als eingezogen markiert.", "success")
     else:
         flash("Keine offenen Positionen zum Markieren vorhanden.", "info")
+    return redirect(url_for("admin.recordings_billing"))
+
+
+@bp.route("/recordings/cleanup.html", methods=["POST"])
+@admin_required
+def recordings_cleanup_bank_data() -> Response:
+    form = CleanupBankDataForm()
+    if not form.validate_on_submit():
+        flash("Ungültige Aufräum-Aktion.", "danger")
+        return redirect(url_for("admin.recordings_billing"))
+
+    target = form.target.data
+    session = get_db()
+    snapshot = _load_billing_snapshot(session, datetime.date.today().year)
+    cleaned = 0
+
+    if target == "recordings":
+        for rec in snapshot.cleanable_recordings:
+            rec.account_holder = ""
+            rec.account_iban = ""
+            rec.account_bic = ""
+            cleaned += 1
+        session.commit()
+        if cleaned:
+            flash(
+                f"Alte Bankdaten bei {cleaned} abgeschlossenen Einzelkauf-Position(en) gelöscht.",
+                "success",
+            )
+        else:
+            flash("Keine zu löschenden Bankdaten bei Einzelkäufen vorhanden.", "info")
+    elif target == "subscriptions":
+        for sub_member, _ in snapshot.cleanable_subscriptions:
+            sub_member.subscription_holder = None
+            sub_member.subscription_iban = None
+            sub_member.subscription_bic = None
+            cleaned += 1
+        session.commit()
+        if cleaned:
+            flash(
+                f"Alte Bankdaten bei {cleaned} beendeten Abonnement(s) gelöscht.",
+                "success",
+            )
+        else:
+            flash("Keine zu löschenden Bankdaten bei Abonnements vorhanden.", "info")
+
     return redirect(url_for("admin.recordings_billing"))
 
 

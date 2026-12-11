@@ -252,6 +252,59 @@
     Keine offenen Folge-Abos vorhanden (ggf. oben in Schritt 1 Jahresbeiträge erzeugen).
   </div>
   {% endif %}
+  {% if snapshot.cleanable_subscriptions %}
+  <div class="card-footer bg-light py-2">
+    <div class="d-flex flex-wrap align-items-center justify-content-between gap-2">
+      <form action="{{ url_for('admin.recordings_cleanup_bank_data') }}"
+            method="post"
+            class="d-inline"
+            onsubmit="return confirm('Bankdaten (Kontoinhaber, IBAN, BIC) bei {{ snapshot.cleanable_subscriptions | length }} beendeten Abonnement(s) aus der Datenbank löschen?');">
+        {{ cleanup_form.csrf_token }}
+        <input type="hidden" name="target" value="subscriptions">
+        <button type="submit" class="btn btn-sm btn-outline-danger d-inline-flex align-items-center gap-1">
+          <svg width="14" height="14" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true">
+            <path d="M5.5 5.5A.5.5 0 0 1 6 6v6a.5.5 0 0 1-1 0V6a.5.5 0 0 1 .5-.5zm2.5 0a.5.5 0 0 1 .5.5v6a.5.5 0 0 1-1 0V6a.5.5 0 0 1 .5-.5zm3 .5a.5.5 0 0 0-1 0v6a.5.5 0 0 0 1 0V6z"/>
+            <path fill-rule="evenodd" d="M14.5 3a1 1 0 0 1-1 1H13v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V4h-.5a1 1 0 0 1-1-1V2a1 1 0 0 1 1-1H6a1 1 0 0 1 1-1h2a1 1 0 0 1 1 1h3.5a1 1 0 0 1 1 1v1zM4.118 4 4 4.059V13a1 1 0 0 0 1 1h6a1 1 0 0 0 1-1V4.059L11.882 4H4.118zM2.5 3V2h11v1h-11z"/>
+          </svg>
+          <span>Altdaten löschen ({{ snapshot.cleanable_subscriptions | length }})</span>
+        </button>
+      </form>
+      <span class="small text-muted">
+        Beendete Abos mit letztem Einzug vor mindestens {{ retention_days }} Tagen
+      </span>
+    </div>
+    <details class="mt-2">
+      <summary class="small fw-semibold text-secondary" style="cursor: pointer;">
+        Details anzeigen
+      </summary>
+      <div class="table-responsive mt-2">
+        <table class="table table-sm table-striped align-middle mb-0 small bg-white">
+          <thead>
+            <tr>
+              <th>Mitglied</th>
+              <th>Kontoinhaber</th>
+              <th>IBAN / BIC</th>
+              <th>Letzter Einzug</th>
+            </tr>
+          </thead>
+          <tbody>
+            {% for sub_member, last_payed in snapshot.cleanable_subscriptions %}
+            <tr>
+              <td>{{ sub_member.lastname }}, {{ sub_member.firstname }} (<code>m{{ sub_member.id }}</code>)</td>
+              <td>{{ sub_member.subscription_holder or "–" }}</td>
+              <td>
+                <code>{{ mask_iban(sub_member.subscription_iban or "") }}</code>
+                <span class="text-muted">({{ sub_member.subscription_bic or "–" }})</span>
+              </td>
+              <td>{{ last_payed.strftime("%Y-%m-%d") }}</td>
+            </tr>
+            {% endfor %}
+          </tbody>
+        </table>
+      </div>
+    </details>
+  </div>
+  {% endif %}
 </section>
 
 {# --- Batch 2c: OOFF Single Recording Purchases --- #}
@@ -316,6 +369,61 @@
   </div>
   {% else %}
   <div class="card-body py-2 small text-muted">Keine offenen Einzelkäufe vorhanden.</div>
+  {% endif %}
+  {% if snapshot.cleanable_recordings %}
+  <div class="card-footer bg-light py-2">
+    <div class="d-flex flex-wrap align-items-center justify-content-between gap-2">
+      <form action="{{ url_for('admin.recordings_cleanup_bank_data') }}"
+            method="post"
+            class="d-inline"
+            onsubmit="return confirm('Bankdaten (Kontoinhaber, IBAN, BIC) bei {{ snapshot.cleanable_recordings | length }} abgeschlossenen Einzelkauf-Position(en) aus der Datenbank löschen?');">
+        {{ cleanup_form.csrf_token }}
+        <input type="hidden" name="target" value="recordings">
+        <button type="submit" class="btn btn-sm btn-outline-danger d-inline-flex align-items-center gap-1">
+          <svg width="14" height="14" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true">
+            <path d="M5.5 5.5A.5.5 0 0 1 6 6v6a.5.5 0 0 1-1 0V6a.5.5 0 0 1 .5-.5zm2.5 0a.5.5 0 0 1 .5.5v6a.5.5 0 0 1-1 0V6a.5.5 0 0 1 .5-.5zm3 .5a.5.5 0 0 0-1 0v6a.5.5 0 0 0 1 0V6z"/>
+            <path fill-rule="evenodd" d="M14.5 3a1 1 0 0 1-1 1H13v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V4h-.5a1 1 0 0 1-1-1V2a1 1 0 0 1 1-1H6a1 1 0 0 1 1-1h2a1 1 0 0 1 1 1h3.5a1 1 0 0 1 1 1v1zM4.118 4 4 4.059V13a1 1 0 0 0 1 1h6a1 1 0 0 0 1-1V4.059L11.882 4H4.118zM2.5 3V2h11v1h-11z"/>
+          </svg>
+          <span>Altdaten löschen ({{ snapshot.cleanable_recordings | length }})</span>
+        </button>
+      </form>
+      <span class="small text-muted">
+        Abgearbeitete Einzelkäufe mit Einzug vor mindestens {{ retention_days }} Tagen
+      </span>
+    </div>
+    <details class="mt-2">
+      <summary class="small fw-semibold text-secondary" style="cursor: pointer;">
+        Details anzeigen
+      </summary>
+      <div class="table-responsive mt-2">
+        <table class="table table-sm table-striped align-middle mb-0 small bg-white">
+          <thead>
+            <tr>
+              <th>Mitglied</th>
+              <th>Aufnahme</th>
+              <th>Kontoinhaber</th>
+              <th>IBAN / BIC</th>
+              <th>Eingezogen am</th>
+            </tr>
+          </thead>
+          <tbody>
+            {% for rec in snapshot.cleanable_recordings %}
+            <tr>
+              <td>{{ rec.member.lastname }}, {{ rec.member.firstname }} (<code>m{{ rec.member_id }}</code>)</td>
+              <td><code>{{ rec.tag.name.lower() }}</code></td>
+              <td>{{ rec.account_holder or "–" }}</td>
+              <td>
+                <code>{{ mask_iban(rec.account_iban or "") }}</code>
+                <span class="text-muted">({{ rec.account_bic or "–" }})</span>
+              </td>
+              <td>{{ rec.payed.strftime("%Y-%m-%d") if rec.payed else "–" }}</td>
+            </tr>
+            {% endfor %}
+          </tbody>
+        </table>
+      </div>
+    </details>
+  </div>
   {% endif %}
 </section>
 
