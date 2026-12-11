@@ -613,8 +613,18 @@ def circulars_placeholder() -> str:
 def links_placeholder() -> str:
     return render_template(
         "admin/placeholder.html",
-        page_title="Zugangslinks",
+        page_title="Links",
         heading="Persönliche Zugangslinks (Magic Links)",
+    )
+
+
+@bp.route("/photos.html")
+@admin_required
+def photos_placeholder() -> str:
+    return render_template(
+        "admin/placeholder.html",
+        page_title="Fotos",
+        heading="Fotoverwaltung & Who-is-Who",
     )
 
 

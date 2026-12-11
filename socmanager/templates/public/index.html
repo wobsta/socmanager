@@ -16,10 +16,10 @@
 
   <div class="col-lg-5">
     <aside class="soc-news-box" aria-labelledby="soc-news-heading">
-      <a class="soc-news-header" href="/news.html">
+      <div class="soc-news-header">
         <span class="soc-news-title" id="soc-news-heading">Aktuelles</span>
-        <span class="soc-news-more">alle Meldungen</span>
-      </a>
+        <a class="soc-news-more" href="/news.html">Aktuelles-Archiv</a>
+      </div>
       <div class="soc-news-body">
         {% with news_limit=4 %}{% include "public/news.html" %}{% endwith %}
       </div>

@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import datetime
 
-from flask import Blueprint, abort, redirect, render_template
+from flask import Blueprint, Response, abort, redirect, render_template, url_for
 from sqlalchemy import desc, select
 from sqlalchemy.orm import selectinload
 
@@ -16,7 +16,25 @@ bp = Blueprint("member", __name__, url_prefix="/member")
 @bp.route("/")
 @bp.route("/index.html")
 @login_required
-def index() -> str:
+def index() -> Response:
+    return redirect(url_for("member.data"))
+
+
+@bp.route("/data.html")
+@login_required
+def data() -> str:
+    member = get_current_member()
+    assert member is not None
+    visible_tags = [t for t in member.tags if t.visible]
+    return render_template(
+        "member/data.html",
+        visible_tags=visible_tags,
+    )
+
+
+@bp.route("/circulars.html")
+@login_required
+def circulars() -> str:
     member = get_current_member()
     assert member is not None
     session = get_db()
@@ -29,12 +47,10 @@ def index() -> str:
     ).all()
     unread_circulars = [m.circular for m in messages if m.access_by is None]
     read_circulars = [m.circular for m in messages if m.access_by is not None]
-    visible_tags = [t for t in member.tags if t.visible]
     return render_template(
-        "member/index.html",
+        "member/circulars.html",
         unread_circulars=unread_circulars,
         read_circulars=read_circulars,
-        visible_tags=visible_tags,
     )
 
 
@@ -72,22 +88,6 @@ def message_show(name: str) -> str:
         msg.access_when = datetime.datetime.now()
         session.commit()
     return render_template("member/message.html", circular=msg.circular)
-
-
-@bp.route("/circulars.html")
-@login_required
-def circulars() -> str:
-    return redirect("/member/index.html#chorbriefe")
-
-
-@bp.route("/data.html")
-@login_required
-def data_placeholder() -> str:
-    return render_template(
-        "member/placeholder.html",
-        page_title="Meine Daten & Zugang",
-        heading="Meine Mitglieds- und Zugangsdaten",
-    )
 
 
 @bp.route("/recordings.html")

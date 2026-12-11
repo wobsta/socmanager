@@ -13,21 +13,10 @@ csrf = CSRFProtect()
 
 PUBLIC_MENU = (
     {"url": "/index.html", "label": "Startseite"},
-    {
-        "label": "Projekte",
-        "children": (
-            ("/project.html", "Projekte"),
-            ("/news.html", "Aktuelles"),
-        ),
-    },
+    {"url": "/project.html", "label": "Projekte"},
     {"url": "/tickets.html", "label": "Karten"},
-    {
-        "label": "Chor",
-        "children": (
-            ("/choir.html", "Chor"),
-            ("/head.html", "Leitung"),
-        ),
-    },
+    {"url": "/choir.html", "label": "Chor"},
+    {"url": "/head.html", "label": "Leitung"},
     {"url": "/press.html", "label": "Presse"},
     {"url": "/contact.html", "label": "Impressum"},
 )

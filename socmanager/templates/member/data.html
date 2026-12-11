@@ -1,0 +1,53 @@
+{% extends "base.html" %}
+
+{% block title %}Meine Daten – Schwäbischer Oratorienchor{% endblock %}
+
+{% block content %}
+<h1>Meine Daten</h1>
+
+{% if member.is_admin %}
+  <p>Du bist als <strong>Administrator</strong> in der Mitgliederliste des Schwäbischen Oratorienchors geführt.</p>
+{% elif member.is_verein %}
+  <p>Du bist als <strong>Vereinsmitglied</strong> in der Mitgliederliste des Schwäbischen Oratorienchors geführt.</p>
+{% else %}
+  <p>Du bist als <strong>aktives Mitglied</strong> in der Mitgliederliste des Schwäbischen Oratorienchors geführt.</p>
+{% endif %}
+
+<dl class="mb-0">
+  <dt>Name:</dt>
+  <dd>{{ [member.title, member.firstname, member.lastname] | select | join(' ') }}</dd>
+
+  <dt>Adresse:</dt>
+  <dd>
+    {% set addr = [member.street, (member.zip ~ ' ' ~ member.city).strip()] | select | list %}
+    {{ addr | join(', ') if addr else 'Keine Daten vorhanden.' }}
+  </dd>
+
+  <dt>Kontakt:</dt>
+  <dd>
+    {% set contact = [member.phone, member.email] | select | list %}
+    {{ contact | join(', ') if contact else 'Keine Daten vorhanden.' }}
+    {% if member.email and member.email_private %}
+      <span class="text-muted">(E-Mail auf der Chorliste versteckt)</span>
+    {% endif %}
+  </dd>
+
+  <dt>Geburtstag:</dt>
+  <dd>
+    {{ member.birthday.strftime("%d.%m.%Y") if member.birthday else 'Keine Daten vorhanden.' }}
+    {% if member.birthday and member.birthday_private %}
+      <span class="text-muted">(auf der Chorliste versteckt)</span>
+    {% endif %}
+  </dd>
+
+  <dt>Tags &amp; Projekte:</dt>
+  <dd class="mb-0">
+    {% if visible_tags %}
+      {{ visible_tags | map(attribute='name') | join(', ') }}
+      (<a href="/member/tags.html">Details anzeigen</a>)
+    {% else %}
+      Keine sichtbaren Tags.
+    {% endif %}
+  </dd>
+</dl>
+{% endblock %}

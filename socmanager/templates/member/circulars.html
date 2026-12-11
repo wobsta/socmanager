@@ -1,0 +1,41 @@
+{% extends "base.html" %}
+
+{% block title %}Chorbriefe – Schwäbischer Oratorienchor{% endblock %}
+
+{% block content %}
+<h1>Chorbriefe</h1>
+
+{% if unread_circulars %}
+  <p class="mb-2">
+    {% if unread_circulars | length > 1 %}
+      Du hast <strong>{{ unread_circulars | length }} ungelesene Chorbriefe</strong>:
+    {% else %}
+      Du hast <strong>einen ungelesenen Chorbrief</strong>:
+    {% endif %}
+  </p>
+  <ul class="mb-4">
+    {% for circ in unread_circulars %}
+      <li>
+        <a href="/member/message/{{ circ.name }}/show.html">
+          {{ circ.title }}{% if circ.created %} vom {{ circ.created.strftime("%d.%m.%Y") }}{% endif %}
+        </a>
+      </li>
+    {% endfor %}
+  </ul>
+{% else %}
+  <p class="{% if read_circulars %}mb-3{% else %}mb-0{% endif %}">Du hast aktuell keine ungelesenen Chorbriefe.</p>
+{% endif %}
+
+{% if read_circulars %}
+  <h2>Gelesene Chorbriefe</h2>
+  <ul class="mb-0">
+    {% for circ in read_circulars %}
+      <li>
+        <a href="/member/message/{{ circ.name }}/show.html">
+          {{ circ.title }}{% if circ.created %} vom {{ circ.created.strftime("%d.%m.%Y") }}{% endif %}
+        </a>
+      </li>
+    {% endfor %}
+  </ul>
+{% endif %}
+{% endblock %}

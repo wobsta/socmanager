@@ -96,46 +96,23 @@
           <div class="collapse navbar-collapse" id="socMainNav" data-bs-parent="#socNavGroup">
             <ul class="navbar-nav me-auto soc-nav-list">
               {% for item in public_menu %}
-                {% if item.children is defined %}
-                  {% set child_urls = item.children | map(attribute=0) | list %}
-                  {% set group_active = active_path in child_urls %}
-                  <li class="nav-item dropdown">
-                    <a class="nav-link dropdown-toggle{% if group_active %} active{% endif %}"
-                       href="#"
-                       role="button"
-                       data-bs-toggle="dropdown"
-                       aria-expanded="false">
-                      {{- item.label -}}
-                    </a>
-                    <ul class="dropdown-menu soc-dropdown-menu">
-                      {% for child_url, child_label in item.children %}
-                        <li>
-                          <a class="dropdown-item{% if active_path == child_url %} active{% endif %}"
-                             {% if active_path == child_url %}aria-current="page"{% endif %}
-                             href="{{ child_url }}">{{ child_label }}</a>
-                        </li>
-                      {% endfor %}
-                    </ul>
-                  </li>
-                {% else %}
-                  <li class="nav-item">
-                    <a class="nav-link{% if active_path == item.url %} active{% endif %}"
-                       {% if active_path == item.url %}aria-current="page"{% endif %}
-                       href="{{ item.url }}">
-                      {{- item.label -}}
-                      {%- if item.label == "Karten" and ticket_sale_open -%}
-                        <span class="soc-buy-badge">jetzt kaufen</span>
-                      {%- endif -%}
-                    </a>
-                  </li>
-                {% endif %}
+                <li class="nav-item">
+                  <a class="nav-link{% if active_path == item.url %} active{% endif %}"
+                     {% if active_path == item.url %}aria-current="page"{% endif %}
+                     href="{{ item.url }}">
+                    {{- item.label -}}
+                    {%- if item.label == "Karten" and ticket_sale_open -%}
+                      <span class="soc-buy-badge">jetzt kaufen</span>
+                    {%- endif -%}
+                  </a>
+                </li>
               {% endfor %}
             </ul>
             <ul class="navbar-nav ms-lg-auto soc-nav-member">
               {% if member %}
                 <li class="nav-item soc-nav-user-cell">
                   <a class="soc-nav-user-link"
-                     href="/member/index.html">{{ member.firstname }} {{ member.lastname }}</a>
+                     href="/member/data.html">{{ member.firstname }} {{ member.lastname }}</a>
                   <form action="/logout.html" method="post" class="soc-nav-logout-form">
                     <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
                     <button type="submit" class="soc-logout-btn">Ausloggen</button>
@@ -143,7 +120,7 @@
                 </li>
               {% else %}
                 <li class="nav-item">
-                  <a class="nav-link" href="/member/index.html">Mitglieder</a>
+                  <a class="nav-link" href="/member/data.html">Mitglieder</a>
                 </li>
               {% endif %}
             </ul>
@@ -158,12 +135,12 @@
            aria-label="Mitgliedernavigation">
         <ul class="soc-subbar-list">
           <li class="nav-item">
-            <a class="soc-subbar-link{% if active_path in ('/member/', '/member/index.html', '/member/tags.html') or active_path.startswith('/member/message/') %} active{% endif %}"
-               href="/member/index.html">Übersicht</a>
+            <a class="soc-subbar-link{% if active_path in ('/member/', '/member/index.html', '/member/data.html', '/member/access.html', '/member/tags.html') %} active{% endif %}"
+               href="/member/data.html">Meine Daten</a>
           </li>
           <li class="nav-item">
-            <a class="soc-subbar-link{% if active_path in ('/member/data.html', '/member/access.html') %} active{% endif %}"
-               href="/member/data.html">Meine Daten</a>
+            <a class="soc-subbar-link{% if active_path == '/member/circulars.html' or active_path.startswith('/member/message/') %} active{% endif %}"
+               href="/member/circulars.html">Chorbriefe</a>
           </li>
           <li class="nav-item">
             <a class="soc-subbar-link{% if active_path.startswith('/member/recording') or active_path == '/member/subscription_form.html' %} active{% endif %}"
@@ -174,11 +151,11 @@
                href="/member/photos.html">Fotos</a>
           </li>
           <li class="nav-item">
-            <a class="soc-subbar-link" href="/member/wiki/">Mitglieder-Wiki</a>
+            <a class="soc-subbar-link" href="/member/wiki/">Wiki</a>
           </li>
           {% if member.is_verein %}
           <li class="nav-item">
-            <a class="soc-subbar-link" href="/member/verein/">Vereins-Wiki</a>
+            <a class="soc-subbar-link" href="/member/verein/">Verein</a>
           </li>
           {% endif %}
           <li class="nav-item">
@@ -200,7 +177,7 @@
            aria-label="Chorverwaltung">
         <ul class="soc-subbar-list">
           <li class="nav-item">
-            <a class="soc-subbar-link{% if active_path == '/member/admin/members.html' or (active_path.startswith('/member/admin/member/') and not active_path.endswith('/changes.html')) %} active{% endif %}"
+            <a class="soc-subbar-link{% if active_path == '/member/admin/members.html' or active_path.startswith('/member/admin/member/') %} active{% endif %}"
                href="/member/admin/members.html">Mitglieder</a>
           </li>
           <li class="nav-item">
@@ -209,7 +186,7 @@
           </li>
           <li class="nav-item">
             <a class="soc-subbar-link{% if active_path.startswith('/member/admin/tickets') %} active{% endif %}"
-               href="/member/admin/tickets.html">Kartenverkauf</a>
+               href="/member/admin/tickets.html">Karten</a>
           </li>
           <li class="nav-item">
             <a class="soc-subbar-link{% if active_path == '/member/admin/circulars.html' or active_path.startswith('/member/admin/circular/') %} active{% endif %}"
@@ -217,15 +194,15 @@
           </li>
           <li class="nav-item">
             <a class="soc-subbar-link{% if active_path == '/member/admin/links.html' or active_path.startswith('/member/admin/link/') %} active{% endif %}"
-               href="/member/admin/links.html">Zugangslinks</a>
+               href="/member/admin/links.html">Links</a>
           </li>
           <li class="nav-item">
             <a class="soc-subbar-link{% if active_path.startswith('/member/admin/recordings') %} active{% endif %}"
-               href="/member/admin/recordings.html">Aufnahmen-Abrechnung</a>
+               href="/member/admin/recordings.html">Aufnahmen</a>
           </li>
           <li class="nav-item">
-            <a class="soc-subbar-link{% if active_path == '/member/admin/member/changes.html' %} active{% endif %}"
-               href="/member/admin/member/changes.html">Änderungen</a>
+            <a class="soc-subbar-link{% if active_path.startswith('/member/admin/photos') %} active{% endif %}"
+               href="/member/admin/photos.html">Fotos</a>
           </li>
         </ul>
       </nav>

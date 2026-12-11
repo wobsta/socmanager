@@ -1,10 +1,10 @@
 {% if news_limit is not defined %}{% extends "base.html" %}{% endif %}
 
-{% block title %}{% if news_limit is not defined %}Aktuelles – Schwäbischer Oratorienchor{% endif %}{% endblock %}
+{% block title %}{% if news_limit is not defined %}Aktuelles-Archiv – Schwäbischer Oratorienchor{% endif %}{% endblock %}
 
 {% block content -%}
 {% if news_limit is not defined %}
-<h1>Aktuelles</h1>
+<h1>Aktuelles-Archiv</h1>
 {% endif -%}
 {% set entries = [
     ("xx.xx.2027", 'Webseite des Schwäbischen Oratorienchors und Chormanagement-Software <a href="https://github.com/wobsta/socmanager">socmanager</a> in überarbeitetem Design'),

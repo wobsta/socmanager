@@ -177,7 +177,7 @@ def login():
         )
         if member is not None:
             target = form.next.data if is_safe_next_url(form.next.data or "") else ""
-            resp = make_response(redirect(target or "/member/index.html"))
+            resp = make_response(redirect(target or "/member/data.html"))
             return set_login_cookie(resp, member)
         if not current_app.testing:
             time.sleep(1)
@@ -216,7 +216,7 @@ def magic_link():
             target = (
                 link.entrance.url
                 if is_safe_next_url(link.entrance.url)
-                else "/member/index.html"
+                else "/member/data.html"
             )
             resp = make_response(redirect(target))
             return set_login_cookie(resp, link.member)
