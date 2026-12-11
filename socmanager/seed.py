@@ -337,9 +337,13 @@ def seed_database(reset: bool = False) -> dict[str, int]:
         active_members: list[Member] = []
         for idx, spec in enumerate(raw_specs, start=1):
             zip_code, city, base_lat, base_lon = rng.choice(TOWNS)
-            lat = Decimal(f"{base_lat + rng.uniform(-0.015, 0.015):.6f}")
-            lon = Decimal(f"{base_lon + rng.uniform(-0.020, 0.020):.6f}")
-            street = f"{rng.choice(STREETS)} {rng.randint(1, 95)}"
+            if spec["login"] == "admin":
+                street, zip_code, city = "Maximilianstraße 3", "86150", "Augsburg"
+                lat, lon = None, None
+            else:
+                lat = Decimal(f"{base_lat + rng.uniform(-0.015, 0.015):.6f}")
+                lon = Decimal(f"{base_lon + rng.uniform(-0.020, 0.020):.6f}")
+                street = f"{rng.choice(STREETS)} {rng.randint(1, 95)}"
             bday = datetime.date(
                 rng.randint(1945, 2003), rng.randint(1, 12), rng.randint(1, 28)
             )

@@ -5,6 +5,13 @@
 {% block content %}
 <h1>Meine Daten</h1>
 
+{% for category, message in get_flashed_messages(with_categories=true) %}
+  <div class="alert alert-{{ category }} alert-dismissible fade show" role="alert">
+    {{ message }}
+    <button type="button" class="btn-close" data-bs-dismiss="alert" aria-label="Schließen"></button>
+  </div>
+{% endfor %}
+
 {% if member.is_admin %}
   <p>Du bist als <strong>Administrator</strong> in der Mitgliederliste des Schwäbischen Oratorienchors geführt.</p>
 {% elif member.is_verein %}
@@ -13,41 +20,79 @@
   <p>Du bist als <strong>aktives Mitglied</strong> in der Mitgliederliste des Schwäbischen Oratorienchors geführt.</p>
 {% endif %}
 
-<dl class="mb-0">
-  <dt>Name:</dt>
-  <dd>{{ [member.title, member.firstname, member.lastname] | select | join(' ') }}</dd>
+<div class="card mb-4">
+  <div class="card-header d-flex flex-wrap justify-content-between align-items-center gap-2">
+    <strong>Persönliche Daten</strong>
+    <a href="{{ url_for('member.data_edit') }}" class="btn btn-sm btn-primary">
+      Ändern
+    </a>
+  </div>
+  <div class="card-body">
+    <dl class="mb-0">
+      <dt>Name:</dt>
+      <dd>{{ [member.title, member.firstname, member.lastname] | select | join(' ') }}</dd>
 
-  <dt>Adresse:</dt>
-  <dd>
-    {% set addr = [member.street, (member.zip ~ ' ' ~ member.city).strip()] | select | list %}
-    {{ addr | join(', ') if addr else 'Keine Daten vorhanden.' }}
-  </dd>
+      <dt>Adresse:</dt>
+      <dd>
+        {% set addr = [member.co, member.street, ((member.zip or '') ~ ' ' ~ (member.city or '')).strip()] | select | list %}
+        {{ addr | join(', ') if addr else 'Keine Daten vorhanden.' }}
+      </dd>
 
-  <dt>Kontakt:</dt>
-  <dd>
-    {% set contact = [member.phone, member.email] | select | list %}
-    {{ contact | join(', ') if contact else 'Keine Daten vorhanden.' }}
-    {% if member.email and member.email_private %}
-      <span class="text-muted">(E-Mail auf der Chorliste versteckt)</span>
-    {% endif %}
-  </dd>
+      <dt>Kontakt:</dt>
+      <dd>
+        {% set contact = [member.phone, member.email] | select | list %}
+        {{ contact | join(', ') if contact else 'Keine Daten vorhanden.' }}
+        {% if member.email and member.email_private %}
+          <span class="text-muted small">(E-Mail auf der Chorliste versteckt)</span>
+        {% endif %}
+      </dd>
 
-  <dt>Geburtstag:</dt>
-  <dd>
-    {{ member.birthday.strftime("%d.%m.%Y") if member.birthday else 'Keine Daten vorhanden.' }}
-    {% if member.birthday and member.birthday_private %}
-      <span class="text-muted">(auf der Chorliste versteckt)</span>
-    {% endif %}
-  </dd>
+      <dt>Geburtstag:</dt>
+      <dd>
+        {{ member.birthday.strftime("%d.%m.%Y") if member.birthday else 'Keine Daten vorhanden.' }}
+        {% if member.birthday and member.birthday_private %}
+          <span class="text-muted small">(auf der Chorliste versteckt)</span>
+        {% endif %}
+      </dd>
 
-  <dt>Tags &amp; Projekte:</dt>
-  <dd class="mb-0">
-    {% if visible_tags %}
-      {{ visible_tags | map(attribute='name') | join(', ') }}
-      (<a href="/member/tags.html">Details anzeigen</a>)
+      <dt>Tags &amp; Projekte:</dt>
+      <dd class="mb-0">
+        {% if visible_tags %}
+          {{ visible_tags | map(attribute='name') | join(', ') }}
+          (<a href="/member/tags.html">Details anzeigen</a>)
+        {% else %}
+          Keine sichtbaren Tags.
+        {% endif %}
+      </dd>
+    </dl>
+  </div>
+</div>
+
+<div class="card">
+  <div class="card-header d-flex flex-wrap justify-content-between align-items-center gap-2">
+    <strong>Login und Passwort</strong>
+    <a href="{{ url_for('member.access') }}" class="btn btn-sm btn-primary">
+      Ändern
+    </a>
+  </div>
+  <div class="card-body">
+    {% if has_password %}
+      <p class="mb-2">
+        <span class="badge text-bg-success">Passwort gesetzt</span>
+      </p>
+      <p class="small mb-0">
+        Für Deinen Zugang ist ein eigenes Passwort hinterlegt
+        {% if member.login %}(Benutzername: <code>{{ member.login }}</code>){% endif %}.
+        Damit kannst Du Dich jederzeit direkt ohne E-Mail-Zugangslink anmelden.
+      </p>
     {% else %}
-      Keine sichtbaren Tags.
+      <p class="mb-2">
+        <span class="badge text-bg-warning">Noch kein Passwort gesetzt</span>
+      </p>
+      <p class="small mb-0">
+        Bisher ist kein eigenes Passwort für Deinen Zugang hinterlegt – Du bist aktuell über einen zeitlich begrenzten E-Mail-Zugangslink angemeldet.
+      </p>
     {% endif %}
-  </dd>
-</dl>
+  </div>
+</div>
 {% endblock %}

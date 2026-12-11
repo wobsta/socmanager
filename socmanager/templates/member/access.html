@@ -1,0 +1,94 @@
+{% extends "base.html" %}
+
+{% block title %}Login und Passwort – Schwäbischer Oratorienchor{% endblock %}
+
+{% block content %}
+<div class="d-flex flex-wrap justify-content-between align-items-baseline gap-2 mb-3">
+  <h1 class="mb-0">Login und Passwort</h1>
+  <a href="{{ url_for('member.data') }}" class="btn btn-sm btn-outline-secondary">
+    ← Zurück zu Meine Daten
+  </a>
+</div>
+
+<p class="small text-muted">
+  Mit einem eigenen Benutzernamen und Passwort kannst Du Dich jederzeit direkt im Mitgliederbereich anmelden – unabhängig von per E-Mail verschickten Zugangslinks, die nur eine begrenzte Gültigkeitsdauer haben.
+</p>
+
+{% if has_password %}
+<div class="alert alert-info" role="status">
+  <strong>Status: Du hast bereits ein Passwort gesetzt</strong>
+  {% if member.login %}(aktueller Benutzername: <code>{{ member.login }}</code>){% endif %}.<br>
+  <span class="small">
+    Um Deinen Benutzernamen oder Dein Passwort zu ändern, gib bitte zur Bestätigung Dein <strong>bisheriges Passwort</strong> sowie zweimal das <strong>neue Passwort</strong> ein.
+    Falls Du Dein bisheriges Passwort vergessen hast, melde Dich kurz unter {{ contact_email() }}.
+  </span>
+</div>
+{% else %}
+<div class="alert alert-warning" role="status">
+  <strong>Status: Du hast bisher noch kein Passwort gesetzt.</strong><br>
+  <span class="small">
+    Wähle einen Benutzernamen (z.&nbsp;B. Deine E-Mail-Adresse) und gib zweimal Dein gewünschtes neues Passwort ein – das Feld <strong>„Bisheriges Passwort“ lässt Du einfach leer</strong>.
+  </span>
+</div>
+{% endif %}
+
+<div class="card">
+  <div class="card-body">
+    <form action="{{ url_for('member.access') }}" method="post" novalidate>
+      {{ form.hidden_tag() }}
+
+      <div class="mb-3">
+        <label for="{{ form.login.id }}" class="form-label fw-semibold">
+          {{ form.login.label.text }}
+        </label>
+        {{ form.login(class="form-control" + (" is-invalid" if form.login.errors else ""), autocomplete="username") }}
+        {% for err in form.login.errors %}
+          <div class="invalid-feedback">{{ err }}</div>
+        {% endfor %}
+      </div>
+
+      <div class="mb-3">
+        <label for="{{ form.old_passwd.id }}" class="form-label fw-semibold">
+          {{ form.old_passwd.label.text }}
+          {% if not has_password %}
+            <span class="fw-normal text-muted">(leer lassen – noch keines gesetzt)</span>
+          {% endif %}
+        </label>
+        {{ form.old_passwd(
+            class="form-control" + (" bg-light" if not has_password else "") + (" is-invalid" if form.old_passwd.errors else ""),
+            autocomplete="current-password",
+            placeholder=("Leer lassen (noch kein Passwort vorhanden)" if not has_password else "")
+        ) }}
+        {% for err in form.old_passwd.errors %}
+          <div class="invalid-feedback">{{ err }}</div>
+        {% endfor %}
+      </div>
+
+      <div class="mb-3">
+        <label for="{{ form.new_passwd.id }}" class="form-label fw-semibold">
+          {{ form.new_passwd.label.text }}
+        </label>
+        {{ form.new_passwd(class="form-control" + (" is-invalid" if form.new_passwd.errors else ""), autocomplete="new-password") }}
+        {% for err in form.new_passwd.errors %}
+          <div class="invalid-feedback">{{ err }}</div>
+        {% endfor %}
+      </div>
+
+      <div class="mb-4">
+        <label for="{{ form.new_passwd2.id }}" class="form-label fw-semibold">
+          {{ form.new_passwd2.label.text }}
+        </label>
+        {{ form.new_passwd2(class="form-control" + (" is-invalid" if form.new_passwd2.errors else ""), autocomplete="new-password") }}
+        {% for err in form.new_passwd2.errors %}
+          <div class="invalid-feedback">{{ err }}</div>
+        {% endfor %}
+      </div>
+
+      <div class="d-flex flex-wrap gap-2">
+        {{ form.submit(class="btn btn-primary") }}
+        <a href="{{ url_for('member.data') }}" class="btn btn-outline-secondary">Abbrechen</a>
+      </div>
+    </form>
+  </div>
+</div>
+{% endblock %}

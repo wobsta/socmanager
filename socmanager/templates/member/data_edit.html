@@ -1,0 +1,379 @@
+{% extends "base.html" %}
+
+{% block title %}Persönliche Daten ändern – Schwäbischer Oratorienchor{% endblock %}
+
+{% block head_extra %}
+  <link rel="stylesheet" href="{{ url_for('static', filename='leaflet/leaflet.css') }}">
+{% endblock %}
+
+{% block content %}
+<div class="d-flex flex-wrap justify-content-between align-items-baseline gap-2 mb-3">
+  <h1 class="mb-0">Persönliche Daten ändern</h1>
+  <a href="{{ url_for('member.data') }}" class="btn btn-sm btn-outline-secondary">
+    ← Zurück ohne Speichern
+  </a>
+</div>
+
+<p class="small text-muted">
+  Damit wir nicht die Übersicht verlieren, kannst Du Deinen Vor- und Nachnamen hier nicht selbst ändern – melde Namensänderungen bitte unter {{ contact_email() }}.
+  Die <a href="/member/privacy.html">Hinweise zum Datenschutz im Mitgliederbereich</a> erläutern, was mit Deinen persönlichen Daten geschieht. Das Geburtsdatum ist seit Herbst 2025 Pflichtfeld, weil wir es für die Meldung beim Chorverband Bayerisch-Schwaben zwingend benötigen; Du kannst aber einstellen, dass es nicht auf der Chorliste erscheint.
+</p>
+
+{% set show_co = (form.co.data or '') | trim != '' or (form.co.errors | length > 0) %}
+{% set has_coords = (form.lateral.data or '') | trim != '' and (form.longitudinal.data or '') | trim != '' %}
+
+<form action="{{ url_for('member.data_edit') }}" method="post" novalidate>
+  {{ form.csrf_token }}
+  {{ form.lateral(id="lateral") }}
+  {{ form.longitudinal(id="longitudinal") }}
+
+  <div class="card mb-4">
+    <div class="card-header fw-semibold">Person &amp; Anschrift</div>
+    <div class="card-body">
+      <div class="row g-3">
+        {# Row 1: Titel : Vorname : Nachname = 2 : 5 : 5 #}
+        <div class="col-md-2">
+          <label for="{{ form.title.id }}" class="form-label fw-semibold">{{ form.title.label.text }}</label>
+          {{ form.title(class="form-control" + (" is-invalid" if form.title.errors else "")) }}
+          {% for err in form.title.errors %}
+            <div class="invalid-feedback">{{ err }}</div>
+          {% endfor %}
+        </div>
+        <div class="col-md-5">
+          <label class="form-label fw-semibold" for="readonly-firstname">Vorname</label>
+          <input type="text" id="readonly-firstname" class="form-control bg-light" value="{{ member.firstname }}" readonly>
+        </div>
+        <div class="col-md-5">
+          <label class="form-label fw-semibold" for="readonly-lastname">Nachname</label>
+          <input type="text" id="readonly-lastname" class="form-control bg-light" value="{{ member.lastname }}" readonly>
+        </div>
+
+        {# Optional c/o row ABOVE Straße + Hausnummer (hidden when empty until + c/o is clicked) #}
+        <div id="co-row" class="col-12{% if not show_co %} d-none{% endif %}">
+          <label for="{{ form.co.id }}" class="form-label fw-semibold">{{ form.co.label.text }}</label>
+          {{ form.co(class="form-control" + (" is-invalid" if form.co.errors else ""), id="co-input") }}
+          {% for err in form.co.errors %}
+            <div class="invalid-feedback">{{ err }}</div>
+          {% endfor %}
+        </div>
+
+        {# Straße + Hausnummer (full row, with compact + c/o button on the right when c/o is hidden) #}
+        <div class="col-12">
+          <div class="d-flex justify-content-between align-items-baseline mb-1">
+            <label for="street" class="form-label fw-semibold mb-0">{{ form.street.label.text }}</label>
+            <button type="button"
+                    id="show-co-btn"
+                    class="btn btn-sm btn-outline-secondary py-0 px-2{% if show_co %} d-none{% endif %}"
+                    style="font-size: 0.78rem;">
+              + c/o (Adresszusatz)
+            </button>
+          </div>
+          {{ form.street(class="form-control" + (" is-invalid" if form.street.errors else ""), id="street") }}
+          {% for err in form.street.errors %}
+            <div class="invalid-feedback">{{ err }}</div>
+          {% endfor %}
+        </div>
+
+        {# PLZ : Ort = 4 : 8 #}
+        <div class="col-md-4">
+          <label for="zip" class="form-label fw-semibold">{{ form.zip.label.text }}</label>
+          {{ form.zip(class="form-control" + (" is-invalid" if form.zip.errors else ""), id="zip") }}
+          {% for err in form.zip.errors %}
+            <div class="invalid-feedback">{{ err }}</div>
+          {% endfor %}
+        </div>
+        <div class="col-md-8">
+          <label for="city" class="form-label fw-semibold">{{ form.city.label.text }}</label>
+          {{ form.city(class="form-control" + (" is-invalid" if form.city.errors else ""), id="city") }}
+          {% for err in form.city.errors %}
+            <div class="invalid-feedback">{{ err }}</div>
+          {% endfor %}
+        </div>
+
+        {# Map position row (map stays hidden until requested or searched) #}
+        <div class="col-12 pt-1">
+          {% for err in form.lateral.errors + form.longitudinal.errors %}
+            <div class="text-danger small mb-1">{{ err }}</div>
+          {% endfor %}
+
+          <div class="d-flex flex-wrap align-items-center gap-2">
+            <button type="button"
+                    id="geocode-missing-btn"
+                    class="btn btn-sm btn-danger{% if has_coords %} d-none{% endif %}">
+              Positionsdaten fehlen – Adresse jetzt auf Karte suchen
+            </button>
+
+            <span id="coords-ok-badge"
+                  class="badge text-bg-success{% if not has_coords %} d-none{% endif %}">
+              Positionsdaten gespeichert
+            </span>
+            <button type="button"
+                    id="toggle-map-btn"
+                    class="btn btn-sm btn-outline-secondary{% if not has_coords %} d-none{% endif %}">
+              Karte anzeigen
+            </button>
+            <button type="button"
+                    id="regeocode-btn"
+                    class="btn btn-sm btn-outline-primary d-none">
+              Adresse neu suchen
+            </button>
+
+            <span id="geocode-status" class="small text-muted" aria-live="polite">
+              {% if not has_coords %}
+                (für die Mitfahrgelegenheiten-Karte des Chors)
+              {% endif %}
+            </span>
+          </div>
+
+          <div id="map-wrapper" class="mt-2 d-none">
+            <div id="mapid" class="rounded border" style="width: 100%; height: 380px;"></div>
+            <div class="small text-muted mt-1">
+              Tipp: Du kannst die Markierung auf der Karte bei Bedarf auch direkt mit der Maus verschieben.
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <div class="card mb-4">
+    <div class="card-header fw-semibold">Kontakt, Geburtsdatum &amp; Notizen</div>
+    <div class="card-body">
+      <div class="row gy-4">
+        {# Telefon: dedicated full row #}
+        <div class="col-12">
+          <label for="{{ form.phone.id }}" class="form-label fw-semibold">{{ form.phone.label.text }}</label>
+          {{ form.phone(class="form-control" + (" is-invalid" if form.phone.errors else "")) }}
+          {% for err in form.phone.errors %}
+            <div class="invalid-feedback">{{ err }}</div>
+          {% endfor %}
+        </div>
+
+        {# E-Mail: dedicated full row with privacy toggle switch next to label #}
+        <div class="col-12">
+          <div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-1">
+            <label for="{{ form.email.id }}" class="form-label fw-semibold mb-0">{{ form.email.label.text }}</label>
+            <div class="form-check form-switch soc-privacy-switch mb-0">
+              {{ form.email_private(class="form-check-input", role="switch") }}
+              <label class="form-check-label small" for="{{ form.email_private.id }}">
+                auf der Chorliste <span class="soc-hide-word">verstecken</span>
+              </label>
+            </div>
+          </div>
+          {{ form.email(class="form-control" + (" is-invalid" if form.email.errors else "")) }}
+          {% for err in form.email.errors %}
+            <div class="invalid-feedback">{{ err }}</div>
+          {% endfor %}
+        </div>
+
+        {# Geburtsdatum: dedicated full row with privacy toggle switch next to label #}
+        <div class="col-12">
+          <div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-1">
+            <label for="{{ form.birthday.id }}" class="form-label fw-semibold mb-0">{{ form.birthday.label.text }}</label>
+            <div class="form-check form-switch soc-privacy-switch mb-0">
+              {{ form.birthday_private(class="form-check-input", role="switch") }}
+              <label class="form-check-label small" for="{{ form.birthday_private.id }}">
+                auf der Chorliste <span class="soc-hide-word">verstecken</span>
+              </label>
+            </div>
+          </div>
+          {{ form.birthday(class="form-control" + (" is-invalid" if form.birthday.errors else "")) }}
+          {% for err in form.birthday.errors %}
+            <div class="invalid-feedback">{{ err }}</div>
+          {% endfor %}
+        </div>
+
+        {# Notizen: dedicated full row at end #}
+        <div class="col-12">
+          <label for="{{ form.note.id }}" class="form-label fw-semibold">{{ form.note.label.text }}</label>
+          {{ form.note(class="form-control" + (" is-invalid" if form.note.errors else ""), rows=3) }}
+          {% for err in form.note.errors %}
+            <div class="invalid-feedback">{{ err }}</div>
+          {% endfor %}
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <div class="d-flex flex-wrap gap-2">
+    {{ form.submit(class="btn btn-primary") }}
+    <a href="{{ url_for('member.data') }}" class="btn btn-outline-secondary">Abbrechen</a>
+  </div>
+</form>
+{% endblock %}
+
+{% block scripts_extra %}
+<script src="{{ url_for('static', filename='leaflet/leaflet.js') }}"></script>
+<script>
+  (function () {
+    // 1. Optional c/o row reveal
+    var showCoBtn = document.getElementById("show-co-btn");
+    var coRow = document.getElementById("co-row");
+    var coInput = document.getElementById("co-input");
+    if (showCoBtn && coRow) {
+      showCoBtn.addEventListener("click", function () {
+        coRow.classList.remove("d-none");
+        showCoBtn.classList.add("d-none");
+        if (coInput) coInput.focus();
+      });
+    }
+
+    // 1b. Playful fade-out/in of the word "verstecken" when a privacy switch is turned ON
+    document.querySelectorAll(".soc-privacy-switch").forEach(function (wrap) {
+      var input = wrap.querySelector(".form-check-input");
+      var word = wrap.querySelector(".soc-hide-word");
+      if (!input || !word) return;
+      word.addEventListener("animationend", function () {
+        word.classList.remove("is-hiding");
+      });
+      input.addEventListener("change", function () {
+        word.classList.remove("is-hiding");
+        if (input.checked) {
+          void word.offsetWidth;
+          word.classList.add("is-hiding");
+        }
+      });
+    });
+
+    // 2. On-demand Leaflet map & OpenStreetMap geocoding
+    var latInput = document.getElementById("lateral");
+    var lonInput = document.getElementById("longitudinal");
+    var streetEl = document.getElementById("street");
+    var zipEl = document.getElementById("zip");
+    var cityEl = document.getElementById("city");
+    var missingBtn = document.getElementById("geocode-missing-btn");
+    var okBadge = document.getElementById("coords-ok-badge");
+    var toggleMapBtn = document.getElementById("toggle-map-btn");
+    var regeocodeBtn = document.getElementById("regeocode-btn");
+    var statusEl = document.getElementById("geocode-status");
+    var mapWrapper = document.getElementById("map-wrapper");
+    var mapEl = document.getElementById("mapid");
+
+    if (!latInput || !lonInput || !mapWrapper || !mapEl) return;
+
+    var map = null;
+    var marker = null;
+
+    function ensureMap() {
+      if (map || typeof L === "undefined") return;
+      var lat = parseFloat(latInput.value);
+      var lon = parseFloat(lonInput.value);
+      var valid = !isNaN(lat) && !isNaN(lon);
+      var cLat = valid ? lat : 48.366804;
+      var cLon = valid ? lon : 10.898697;
+      var cZoom = valid ? 16 : 11;
+
+      map = L.map("mapid", { center: [cLat, cLon], zoom: cZoom });
+      L.tileLayer("https://osmtiles.schwaebischer-oratorienchor.de/{z}/{x}/{y}.png", {
+        attribution: '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors'
+      }).addTo(map);
+      marker = L.marker([cLat, cLon], { draggable: true }).addTo(map);
+      marker.on("dragend", function () {
+        var pos = marker.getLatLng();
+        latInput.value = pos.lat.toFixed(6);
+        lonInput.value = pos.lng.toFixed(6);
+        setCoordsPresentState("Position per Karte angepasst (bitte unten mit „Speichern“ übernehmen).");
+      });
+    }
+
+    function openMap() {
+      mapWrapper.classList.remove("d-none");
+      ensureMap();
+      if (map) {
+        setTimeout(function () { map.invalidateSize(); }, 0);
+      }
+      if (toggleMapBtn) toggleMapBtn.textContent = "Karte ausblenden";
+      if (regeocodeBtn) regeocodeBtn.classList.remove("d-none");
+    }
+
+    function setCoordsMissingState(buttonLabel, statusText) {
+      latInput.value = "";
+      lonInput.value = "";
+      if (missingBtn) {
+        missingBtn.textContent = buttonLabel;
+        missingBtn.classList.remove("d-none");
+      }
+      if (okBadge) okBadge.classList.add("d-none");
+      if (toggleMapBtn) toggleMapBtn.classList.add("d-none");
+      if (regeocodeBtn) regeocodeBtn.classList.add("d-none");
+      if (statusEl) statusEl.textContent = statusText || "";
+    }
+
+    function setCoordsPresentState(statusText) {
+      if (missingBtn) missingBtn.classList.add("d-none");
+      if (okBadge) okBadge.classList.remove("d-none");
+      if (toggleMapBtn) toggleMapBtn.classList.remove("d-none");
+      if (!mapWrapper.classList.contains("d-none") && regeocodeBtn) {
+        regeocodeBtn.classList.remove("d-none");
+      }
+      if (statusEl) statusEl.textContent = statusText || "";
+    }
+
+    function runGeocode() {
+      var street = (streetEl && streetEl.value || "").trim();
+      var zip = (zipEl && zipEl.value || "").trim();
+      var city = (cityEl && cityEl.value || "").trim();
+      var query = [street, (zip + " " + city).trim()].filter(Boolean).join(", ");
+      if (!query) {
+        if (statusEl) statusEl.textContent = "Bitte zuerst Straße, PLZ und Ort eingeben.";
+        return;
+      }
+      openMap();
+      if (statusEl) statusEl.textContent = "Suche Adresse auf OpenStreetMap …";
+      var url = "https://nominatim.openstreetmap.org/search?format=json&limit=1&q=" + encodeURIComponent(query);
+      fetch(url, { headers: { "Accept": "application/json" } })
+        .then(function (resp) { return resp.json(); })
+        .then(function (data) {
+          if (!data || !data.length) {
+            if (statusEl) {
+              statusEl.textContent = "Adresse nicht automatisch gefunden – Du kannst die Markierung auf der Karte direkt an die richtige Stelle ziehen.";
+            }
+            return;
+          }
+          var foundLat = parseFloat(data[0].lat);
+          var foundLon = parseFloat(data[0].lon);
+          if (isNaN(foundLat) || isNaN(foundLon)) return;
+          latInput.value = foundLat.toFixed(6);
+          lonInput.value = foundLon.toFixed(6);
+          if (marker && map) {
+            marker.setLatLng([foundLat, foundLon]);
+            map.setView([foundLat, foundLon], 16);
+          }
+          setCoordsPresentState("Position gefunden (bitte unten mit „Speichern“ übernehmen).");
+        })
+        .catch(function () {
+          if (statusEl) statusEl.textContent = "OpenStreetMap-Abfrage derzeit nicht erreichbar.";
+        });
+    }
+
+    if (missingBtn) {
+      missingBtn.addEventListener("click", runGeocode);
+    }
+    if (regeocodeBtn) {
+      regeocodeBtn.addEventListener("click", runGeocode);
+    }
+    if (toggleMapBtn) {
+      toggleMapBtn.addEventListener("click", function () {
+        if (mapWrapper.classList.contains("d-none")) {
+          openMap();
+        } else {
+          mapWrapper.classList.add("d-none");
+          toggleMapBtn.textContent = "Karte anzeigen";
+          if (regeocodeBtn) regeocodeBtn.classList.add("d-none");
+        }
+      });
+    }
+
+    // If the member edits street, zip, or city, invalidate stale coordinates and show the red button!
+    [streetEl, zipEl, cityEl].forEach(function (el) {
+      if (!el) return;
+      el.addEventListener("input", function () {
+        setCoordsMissingState(
+          "Adresse geändert – Position jetzt auf Karte suchen",
+          "(bitte antippen, damit die Karte zur neuen Adresse passt)"
+        );
+      });
+    });
+  })();
+</script>
+{% endblock %}

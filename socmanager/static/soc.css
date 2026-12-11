@@ -517,6 +517,69 @@ html.soc-fullscreen .soc-fullscreen-brand {
   color: inherit;
 }
 
+/* High-contrast toggle switch & playful "verstecken" fade on member data form */
+.soc-privacy-switch {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.45rem;
+  padding-left: 0;
+}
+
+.soc-privacy-switch .form-check-input {
+  float: none;
+  margin: 0;
+  width: 2.35em;
+  height: 1.2em;
+  border-color: #717d8f;
+  background-color: #e6eaf2;
+  cursor: pointer;
+}
+
+.soc-privacy-switch .form-check-input:focus {
+  border-color: rgba(30, 57, 143, 0.55);
+  box-shadow: 0 0 0 0.2rem rgba(30, 57, 143, 0.2);
+}
+
+.soc-privacy-switch .form-check-input:not(:checked) {
+  --bs-form-switch-bg: url("data:image/svg+xml,%3csvg xmlns='http://www.w3.org/2000/svg' viewBox='-4 -4 8 8'%3e%3ccircle r='3' fill='%23525d6e'/%3e%3c/svg%3e");
+}
+
+.soc-privacy-switch .form-check-input:focus:not(:checked) {
+  --bs-form-switch-bg: url("data:image/svg+xml,%3csvg xmlns='http://www.w3.org/2000/svg' viewBox='-4 -4 8 8'%3e%3ccircle r='3' fill='%231e398f'/%3e%3c/svg%3e");
+}
+
+.soc-privacy-switch .form-check-input:checked {
+  background-color: var(--soc-blue);
+  border-color: var(--soc-blue);
+  --bs-form-switch-bg: url("data:image/svg+xml,%3csvg xmlns='http://www.w3.org/2000/svg' viewBox='-4 -4 8 8'%3e%3ccircle r='3' fill='%23fff'/%3e%3c/svg%3e");
+}
+
+.soc-privacy-switch .form-check-label {
+  cursor: pointer;
+  user-select: none;
+}
+
+@keyframes socHideWordFade {
+  0% {
+    opacity: 1;
+  }
+  50% {
+    opacity: 0;
+  }
+  78% {
+    opacity: 0;
+  }
+  100% {
+    opacity: 1;
+  }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .soc-hide-word.is-hiding {
+    animation: socHideWordFade 2.1s ease-in-out;
+  }
+}
+
 /* Definition lists (e.g. soloists & orchestra on project.html) */
 .soc-content [id] {
   scroll-margin-top: 0.75rem;

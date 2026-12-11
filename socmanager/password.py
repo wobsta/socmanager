@@ -27,6 +27,14 @@ def hash_password_legacy_md5(raw_password: str) -> tuple[str, str]:
     return salt_hex, digest
 
 
+def hash_password_for_storage(
+    raw_password: str, *, use_scrypt: bool = False
+) -> tuple[str, str]:
+    if use_scrypt:
+        return hash_password_scrypt(raw_password)
+    return hash_password_legacy_md5(raw_password)
+
+
 def verify_password(
     raw_password: str, salt: str | None, stored_passwd: str | None
 ) -> tuple[bool, bool]:

@@ -215,6 +215,15 @@ class Member(Base):
             return f"Lieber {self.firstname}"
         return f"Liebe/r {self.firstname}"
 
+    def audit_snapshot(self) -> str:
+        lines = [
+            f"member.{col.name}={getattr(self, col.name)}"
+            for col in self.__table__.columns
+            if not col.name.startswith("subscription_")
+        ]
+        lines.append("tags=" + " ".join(tag.name for tag in self.tags))
+        return "\n".join(lines)
+
 
 class Change(Base):
     __tablename__ = "change"
