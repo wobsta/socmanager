@@ -16,6 +16,7 @@ from sqlalchemy.orm import selectinload
 
 from ..auth import (
     authenticate_member,
+    clear_current_member,
     clear_login_cookie,
     is_member_login_allowed,
     set_login_cookie,
@@ -191,6 +192,7 @@ def logout():
     form = LogoutForm()
     if not form.validate_on_submit():
         abort(400)
+    clear_current_member()
     resp = make_response(render_template("public/logout.html"))
     return clear_login_cookie(resp)
 

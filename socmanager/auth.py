@@ -44,7 +44,13 @@ def set_login_cookie(response: Response, member: Member) -> Response:
     return response
 
 
+def clear_current_member() -> None:
+    g.current_member_loaded = True
+    g.current_member = None
+
+
 def clear_login_cookie(response: Response) -> Response:
+    clear_current_member()
     response.delete_cookie(current_app.config["SOC_COOKIE_NAME"], path="/")
     return response
 
