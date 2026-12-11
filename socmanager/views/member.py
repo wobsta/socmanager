@@ -1,6 +1,8 @@
 from __future__ import annotations
 
 import datetime
+import io
+import re
 
 from flask import (
     Blueprint,
@@ -11,18 +13,99 @@ from flask import (
     redirect,
     render_template,
     request,
+    send_file,
     url_for,
 )
-from sqlalchemy import desc, select
+from markupsafe import escape
+from sqlalchemy import desc, func, or_, select
 from sqlalchemy.orm import selectinload
 
 from ..auth import get_current_member, login_required
 from ..db import get_db
 from ..forms import MemberAccessForm, MemberDataForm, parse_coord_decimal
-from ..models import Change, Circular, Member, Message
+from ..models import Attachment, Change, Circular, Member, Message
 from ..password import hash_password_for_storage, verify_password
 
 bp = Blueprint("member", __name__, url_prefix="/member")
+
+CIRCULARS_PER_PAGE = 20
+
+ATTACHMENT_TYPE_INFO: dict[str, tuple[str, str]] = {
+    "application/pdf": ("PDF-Dokument", "pdf"),
+    "text/calendar": ("iCalendar-Termin", "calendar"),
+    "application/vnd.google-earth.kml+xml": ("Google-Earth-KML", "map"),
+    "image/jpeg": ("JPEG-Bild", "image"),
+    "image/png": ("PNG-Bild", "image"),
+}
+
+
+def _format_bytes(size: int) -> str:
+    if size < 1024:
+        return f"{size} B"
+    if size < 1024 * 1024:
+        return f"{size / 1024:.1f}".replace(".", ",") + " kB"
+    return f"{size / (1024 * 1024):.1f}".replace(".", ",") + " MB"
+
+
+def _render_circular_html(raw_html: str, member: Member) -> str:
+    placeholders = {
+        "firstname": str(escape(member.firstname)),
+        "lastname": str(escape(member.lastname)),
+        "salutation": str(escape(member.salutation)),
+    }
+    try:
+        return raw_html % placeholders
+    except (KeyError, ValueError, TypeError):
+        return re.sub(
+            r"%\((firstname|lastname|salutation)\)s",
+            lambda m: placeholders[m.group(1)],
+            raw_html,
+        )
+
+
+def _pagination_window(page: int, total_pages: int) -> list[int | None]:
+    if total_pages <= 7:
+        return list(range(1, total_pages + 1))
+    pages: set[int] = {1, total_pages, page}
+    for delta in (-2, -1, 1, 2):
+        candidate = page + delta
+        if 1 <= candidate <= total_pages:
+            pages.add(candidate)
+    ordered = sorted(pages)
+    result: list[int | None] = []
+    prev = 0
+    for p in ordered:
+        if prev and p - prev > 1:
+            if p - prev == 2:
+                result.append(prev + 1)
+            else:
+                result.append(None)
+        result.append(p)
+        prev = p
+    return result
+
+
+def _get_and_mark_member_message(
+    session, member_id: int, circular_ref: str
+) -> Message:
+    if circular_ref.isdigit():
+        cond = or_(Circular.id == int(circular_ref), Circular.name == circular_ref)
+    else:
+        cond = Circular.name == circular_ref
+
+    msg = session.scalar(
+        select(Message)
+        .join(Circular)
+        .options(selectinload(Message.circular))
+        .where(Message.member_id == member_id, cond)
+    )
+    if msg is None:
+        abort(404)
+    if msg.access_by is None:
+        msg.access_by = "online"
+        msg.access_when = datetime.datetime.now()
+        session.commit()
+    return msg
 
 
 def _clean_text(new_raw: str | None, old_val: str | None) -> str | None:
@@ -213,19 +296,61 @@ def circulars() -> str:
     member = get_current_member()
     assert member is not None
     session = get_db()
+
+    total_count = (
+        session.scalar(
+            select(func.count(Message.id)).where(Message.member_id == member.id)
+        )
+        or 0
+    )
+    total_pages = max(
+        1, (total_count + CIRCULARS_PER_PAGE - 1) // CIRCULARS_PER_PAGE
+    )
+    raw_page = request.args.get("page", 1, type=int)
+    page = 1 if raw_page is None or raw_page < 1 else min(raw_page, total_pages)
+
     messages = session.scalars(
         select(Message)
         .join(Circular)
         .options(selectinload(Message.circular))
         .where(Message.member_id == member.id)
         .order_by(desc(Circular.created), desc(Circular.id))
+        .limit(CIRCULARS_PER_PAGE)
+        .offset((page - 1) * CIRCULARS_PER_PAGE)
     ).all()
-    unread_circulars = [m.circular for m in messages if m.access_by is None]
-    read_circulars = [m.circular for m in messages if m.access_by is not None]
+
+    circ_ids = [m.circular_id for m in messages]
+    att_counts: dict[int, int] = {}
+    if circ_ids:
+        att_counts = dict(
+            session.execute(
+                select(Attachment.circular_id, func.count(Attachment.id))
+                .where(Attachment.circular_id.in_(circ_ids))
+                .group_by(Attachment.circular_id)
+            ).all()
+        )
+
+    items = [
+        {
+            "circular": m.circular,
+            "is_read": m.access_by is not None,
+            "attachment_count": att_counts.get(m.circular_id, 0),
+        }
+        for m in messages
+    ]
+
+    start_idx = (page - 1) * CIRCULARS_PER_PAGE + 1 if total_count else 0
+    end_idx = min(page * CIRCULARS_PER_PAGE, total_count)
+
     return render_template(
         "member/circulars.html",
-        unread_circulars=unread_circulars,
-        read_circulars=read_circulars,
+        items=items,
+        page=page,
+        total_pages=total_pages,
+        total_count=total_count,
+        start_idx=start_idx,
+        end_idx=end_idx,
+        page_window=_pagination_window(page, total_pages),
     )
 
 
@@ -244,25 +369,103 @@ def tags() -> str:
     return render_template("member/tags.html", visible_tags=visible_tags)
 
 
-@bp.route("/message/<name>/show.html")
+@bp.route("/message/<name>/show.html", methods=["GET", "POST"])
 @login_required
 def message_show(name: str) -> str:
     member = get_current_member()
     assert member is not None
     session = get_db()
-    msg = session.scalar(
-        select(Message)
-        .join(Circular)
-        .options(selectinload(Message.circular).selectinload(Circular.attachments))
-        .where(Message.member_id == member.id, Circular.name == name)
+    msg = _get_and_mark_member_message(session, member.id, name)
+
+    rendered_html = _render_circular_html(msg.circular.html, member)
+    has_h1 = "<h1" in rendered_html.lower()
+
+    att_rows = session.execute(
+        select(
+            Attachment.name,
+            Attachment.mimetype,
+            func.octet_length(Attachment.data).label("size"),
+        )
+        .where(Attachment.circular_id == msg.circular_id)
+        .order_by(Attachment.circular_order, Attachment.id)
+    ).all()
+
+    attachments = []
+    for att_name, att_mime, att_size in att_rows:
+        type_label, icon_kind = ATTACHMENT_TYPE_INFO.get(
+            att_mime, (att_mime, "file")
+        )
+        attachments.append(
+            {
+                "name": att_name,
+                "mimetype": att_mime,
+                "type_label": type_label,
+                "icon_kind": icon_kind,
+                "size_label": _format_bytes(int(att_size or 0)),
+            }
+        )
+
+    # Determine neighbor circulars (newer / older) and exact archive page for this member
+    ordered_nav = session.execute(
+        select(
+            Circular.id,
+            Circular.name,
+            Circular.title,
+            Circular.created,
+        )
+        .join(Message, Message.circular_id == Circular.id)
+        .where(Message.member_id == member.id)
+        .order_by(desc(Circular.created), desc(Circular.id))
+    ).all()
+
+    newer_circular = None
+    older_circular = None
+    return_page: int | None = None
+    for idx, nav_row in enumerate(ordered_nav):
+        if nav_row.id == msg.circular_id:
+            if idx > 0:
+                newer_circular = ordered_nav[idx - 1]
+            if idx + 1 < len(ordered_nav):
+                older_circular = ordered_nav[idx + 1]
+            page_for_item = (idx // CIRCULARS_PER_PAGE) + 1
+            return_page = page_for_item if page_for_item > 1 else None
+            break
+
+    return render_template(
+        "member/message.html",
+        circular=msg.circular,
+        rendered_html=rendered_html,
+        has_h1=has_h1,
+        attachments=attachments,
+        newer_circular=newer_circular,
+        older_circular=older_circular,
+        return_page=return_page,
     )
-    if msg is None:
+
+
+@bp.route("/message/<name>/<path:filename>")
+@login_required
+def message_attachment(name: str, filename: str) -> Response:
+    member = get_current_member()
+    assert member is not None
+    session = get_db()
+    msg = _get_and_mark_member_message(session, member.id, name)
+
+    att = session.scalar(
+        select(Attachment).where(
+            Attachment.circular_id == msg.circular_id,
+            Attachment.name == filename,
+        )
+    )
+    if att is None:
         abort(404)
-    if msg.access_by is None:
-        msg.access_by = "online"
-        msg.access_when = datetime.datetime.now()
-        session.commit()
-    return render_template("member/message.html", circular=msg.circular)
+
+    return send_file(
+        io.BytesIO(att.data),
+        mimetype=att.mimetype,
+        as_attachment=True,
+        download_name=att.name,
+    )
 
 
 @bp.route("/recordings.html")

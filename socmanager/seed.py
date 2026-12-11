@@ -15,6 +15,7 @@ from .db import Base, get_engine
 from .helpers import iban as iban_helper
 from .helpers import passwd as passwd_helper
 from .models import (
+    Attachment,
     Circular,
     Entrance,
     Instance,
@@ -153,6 +154,52 @@ def make_german_iban(account_number: int, blz: str = "73150000") -> str:
     result = f"DE{check:02d}{bban}"
     assert iban_helper.ibanvalid(result, germany_only=True), result
     return result
+
+
+def _make_sample_pdf(title_text: str, body_text: str) -> bytes:
+    def esc(s: str) -> str:
+        return s.replace("\\", "\\\\").replace("(", "\\(").replace(")", "\\)")
+
+    stream = (
+        "BT\n"
+        "/F1 16 Tf\n"
+        "56 770 Td\n"
+        f"({esc(title_text)}) Tj\n"
+        "/F1 11 Tf\n"
+        "0 -28 Td\n"
+        f"({esc(body_text)}) Tj\n"
+        "ET\n"
+    ).encode("latin-1", errors="replace")
+
+    objs = [
+        b"1 0 obj\n<< /Type /Catalog /Pages 2 0 R >>\nendobj\n",
+        b"2 0 obj\n<< /Type /Pages /Kids [3 0 R] /Count 1 >>\nendobj\n",
+        (
+            b"3 0 obj\n<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] "
+            b"/Resources << /Font << /F1 4 0 R >> >> /Contents 5 0 R >>\nendobj\n"
+        ),
+        b"4 0 obj\n<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica "
+        b"/Encoding /WinAnsiEncoding >>\nendobj\n",
+        f"5 0 obj\n<< /Length {len(stream)} >>\nstream\n".encode("ascii")
+        + stream
+        + b"endstream\nendobj\n",
+    ]
+    out = bytearray(b"%PDF-1.4\n")
+    offsets = [0]
+    for obj in objs:
+        offsets.append(len(out))
+        out.extend(obj)
+    xref_pos = len(out)
+    out.extend(f"xref\n0 {len(offsets)}\n".encode("ascii"))
+    out.extend(b"0000000000 65535 f \n")
+    for off in offsets[1:]:
+        out.extend(f"{off:010d} 00000 n \n".encode("ascii"))
+    out.extend(
+        f"trailer\n<< /Size {len(offsets)} /Root 1 0 R >>\nstartxref\n{xref_pos}\n%%EOF\n".encode(
+            "ascii"
+        )
+    )
+    return bytes(out)
 
 
 def seed_database(reset: bool = False) -> dict[str, int]:
@@ -543,21 +590,188 @@ def seed_database(reset: bool = False) -> dict[str, int]:
             )
         )
 
-        # Seed 2 sample circulars + magic link + sample newsletter subscribers
-        circ1 = Circular(
+        # Seed realistic sample circulars (~47 historical & current circulars across multiple pages)
+        historical_circulars: list[Circular] = []
+        for tag_name, tag_desc, _rec_slug in PROJECT_TAGS[:-2]:
+            year_num = 2010
+            for token in tag_desc.replace("(", " ").replace(")", " ").split():
+                if len(token) == 4 and token.isdigit():
+                    year_num = int(token)
+                    break
+            if "Frühjahr" in tag_desc:
+                month_num, day_num = 1, 14
+            elif "Sommer" in tag_desc or "August" in tag_desc:
+                month_num, day_num = 5, 18
+            else:
+                month_num, day_num = 9, 8
+            created_dt = datetime.datetime(year_num, month_num, day_num, 18, 0)
+            hist_circ = Circular(
+                name=f"chorbrief-{tag_name.lower()}",
+                title=f"Chorbrief: {tag_desc}",
+                html=(
+                    f"<h1>Chorbrief: {tag_desc}</h1>\n"
+                    "<p>%(salutation)s,</p>\n"
+                    f"<p>Informationen und Probentermine zum Projekt <strong>{tag_desc}</strong>.</p>\n"
+                    "<p>Herzliche Grüße<br>Stefan Wolitz &amp; der Vorstand</p>"
+                ),
+                email=f"%(salutation)s,\n\nInformationen zum Projekt {tag_desc}.",
+                created=created_dt,
+                instance_id=inst.id,
+                instance_order="",
+            )
+            inst.append_circular(hist_circ)
+            historical_circulars.append(hist_circ)
+
+        circ_brahms = Circular(
+            name="chorbrief-brahmsschubert-2026",
+            title="Projekteinladung Brahms Schicksalslied / Schubert Messe Es-Dur",
+            html=(
+                "<h1>Projekteinladung Frühjahr 2026</h1>\n"
+                "<p>%(salutation)s,</p>\n"
+                "<p>im Frühjahr 2026 erarbeiten wir Johannes Brahms’ <em>Schicksalslied</em> "
+                "und Franz Schuberts große <em>Messe in Es-Dur</em> (Konzert am 26. April 2026 "
+                "in Herz Jesu Augsburg).</p>\n"
+                "<p>Herzliche Grüße<br>Stefan Wolitz &amp; der Vorstand</p>"
+            ),
+            email="%(salutation)s,\n\nProjekteinladung Frühjahr 2026 (Brahms / Schubert).",
+            created=datetime.datetime(2026, 1, 11, 10, 0),
+            instance_id=inst.id,
+            instance_order="",
+        )
+        inst.append_circular(circ_brahms)
+
+        circ_peri = Circular(
+            name="chorbrief-nachtliedperi-2026",
+            title="Konzertwochenende Schumann Nachtlied / Das Paradies und die Peri",
+            html=(
+                "<h1>Konzertwochenende Herbst 2026</h1>\n"
+                "<p>%(salutation)s,</p>\n"
+                "<p>anbei erhältst Du den detaillierten Ablaufplan für die Haupt- und "
+                "Generalprobe sowie das Konzert am Freitag, 20. November 2026 in Herz Jesu.</p>\n"
+                "<p>Herzliche Grüße<br>André</p>"
+            ),
+            email="%(salutation)s,\n\nAblaufplan Konzertwochenende Herbst 2026 (Schumann).",
+            created=datetime.datetime(2026, 11, 14, 18, 30),
+            instance_id=inst.id,
+            instance_order="",
+        )
+        inst.append_circular(circ_peri)
+
+        circ_missa = Circular(
             name="einladung-missasolemnis-2027",
             title="Projekteinladung Missa Solemnis Frühjahr 2027",
-            html="<p>Herzliche Einladung zur Mitwirkung an Beethovens <em>Missa Solemnis</em> am 25. April 2027 in Herz Jesu.</p>",
-            email="Herzliche Einladung zur Mitwirkung an Beethovens Missa Solemnis.",
+            html=(
+                "<h1>Projekteinladung Missa Solemnis Frühjahr 2027</h1>\n"
+                "<p>%(salutation)s,</p>\n"
+                "<p>herzliche Einladung zur Mitwirkung an Ludwig van Beethovens "
+                "<em>Missa Solemnis</em> op.&nbsp;123 am Sonntag, 25. April 2027 in der "
+                "Kirche Herz Jesu Augsburg.</p>\n"
+                "<p>Im Anhang findest Du den Probenplan als PDF sowie die Probentermine "
+                "als Kalenderdatei (.ics) zum direkten Import.</p>\n"
+                "<p>Herzliche Grüße<br>Stefan Wolitz &amp; André Wobst</p>"
+            ),
+            email="%(salutation)s,\n\nHerzliche Einladung zur Mitwirkung an Beethovens Missa Solemnis.",
             created=datetime.datetime(2026, 12, 6, 10, 0),
             instance_id=inst.id,
             instance_order="",
         )
-        inst.append_circular(circ1)
+        inst.append_circular(circ_missa)
         session.flush()
 
-        for am in active_members[:25]:
-            session.add(Message(member_id=am.id, circular_id=circ1.id))
+        att_peri_pdf = Attachment(
+            name="ablauf_konzertwochenende_peri_2026.pdf",
+            mimetype="application/pdf",
+            data=_make_sample_pdf(
+                "Schwaebischer Oratorienchor - Konzertwochenende Herbst 2026",
+                "Synthetischer Beispiel-Ablaufplan (Schumann: Nachtlied / Das Paradies und die Peri).",
+            ),
+            circular_id=circ_peri.id,
+            circular_order="",
+        )
+        circ_peri.append_attachment(att_peri_pdf)
+
+        att_missa_pdf = Attachment(
+            name="probenplan_missasolemnis_2027.pdf",
+            mimetype="application/pdf",
+            data=_make_sample_pdf(
+                "Schwaebischer Oratorienchor - Probenplan Fruehjahr 2027",
+                "Synthetischer Beispiel-Probenplan fuer Beethovens Missa Solemnis (Konzert 25.04.2027).",
+            ),
+            circular_id=circ_missa.id,
+            circular_order="",
+        )
+        circ_missa.append_attachment(att_missa_pdf)
+
+        ics_bytes = (
+            "BEGIN:VCALENDAR\r\n"
+            "VERSION:2.0\r\n"
+            "PRODID:-//Schwaebischer Oratorienchor//socmanager//DE\r\n"
+            "BEGIN:VEVENT\r\n"
+            "UID:missasolemnis-konzert-2027@schwaebischer-oratorienchor.de\r\n"
+            "DTSTAMP:20261206T100000Z\r\n"
+            "DTSTART:20270425T170000Z\r\n"
+            "DTEND:20270425T190000Z\r\n"
+            "SUMMARY:SOC Konzert: Beethoven Missa Solemnis\r\n"
+            "LOCATION:Herz Jesu Augsburg\r\n"
+            "END:VEVENT\r\n"
+            "END:VCALENDAR\r\n"
+        ).encode("utf-8")
+        att_missa_ics = Attachment(
+            name="proben_missasolemnis_2027.ics",
+            mimetype="text/calendar",
+            data=ics_bytes,
+            circular_id=circ_missa.id,
+            circular_order="",
+        )
+        circ_missa.append_attachment(att_missa_ics)
+        session.flush()
+
+        fixed_recipients = [
+            am for am in active_members if am.login in ("admin", "mitglied", "verein")
+        ]
+        sample_recipients = list(
+            {am.id: am for am in (active_members[:40] + fixed_recipients)}.values()
+        )
+        for idx_rec, am in enumerate(sample_recipients):
+            for h_idx, h_circ in enumerate(historical_circulars):
+                # Most circulars are read in email (access_by=None); only some are opened online
+                opened_online = (idx_rec + h_idx) % 4 == 0
+                session.add(
+                    Message(
+                        member_id=am.id,
+                        circular_id=h_circ.id,
+                        access_by="online" if opened_online else None,
+                        access_when=(
+                            h_circ.created + datetime.timedelta(days=2)
+                            if (opened_online and h_circ.created is not None)
+                            else None
+                        ),
+                    )
+                )
+            session.add(
+                Message(
+                    member_id=am.id,
+                    circular_id=circ_brahms.id,
+                    access_by="online",
+                    access_when=datetime.datetime(2026, 1, 13, 19, 20),
+                )
+            )
+            session.add(
+                Message(
+                    member_id=am.id,
+                    circular_id=circ_peri.id,
+                    access_by="snailmail" if idx_rec % 9 == 4 else "online",
+                    access_when=datetime.datetime(2026, 11, 16, 20, 5),
+                )
+            )
+            session.add(
+                Message(
+                    member_id=am.id,
+                    circular_id=circ_missa.id,
+                    access_by=None,
+                    access_when=None,
+                )
+            )
 
         ent = Entrance(
             url="/member/index.html",

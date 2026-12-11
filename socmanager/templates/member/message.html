@@ -3,14 +3,116 @@
 {% block title %}{{ circular.title }} – Schwäbischer Oratorienchor{% endblock %}
 
 {% block content %}
-<h1>{{ circular.title }}</h1>
-{% if circular.created %}
-  <p class="text-muted small">Vom {{ circular.created.strftime("%d.%m.%Y") }}</p>
-{% endif %}
-
-<div class="my-3">
-  {{ circular.html | safe }}
+{% set back_url = url_for('member.circulars', page=return_page) %}
+<div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-3 pb-2 border-bottom d-print-none">
+  <a href="{{ back_url }}" class="btn btn-sm btn-outline-secondary">
+    ← Zurück zu den Chorbriefen
+  </a>
+  <div class="d-flex flex-wrap align-items-center gap-2">
+    {% if circular.id != 1 and circular.created %}
+      <span class="small text-muted">Chorbrief vom {{ circular.created.strftime("%d.%m.%Y") }}</span>
+    {% endif %}
+    <button type="button" id="print-circular-btn" class="btn btn-sm btn-outline-secondary">
+      Drucken
+    </button>
+  </div>
 </div>
 
-<p class="mt-4 mb-0"><a href="/member/circulars.html">Zurück zu den Chorbriefen</a></p>
+{% if not has_h1 %}
+  <h1>{{ circular.title }}</h1>
+{% endif %}
+
+<div class="soc-circular-body my-3">
+  {{ rendered_html | safe }}
+</div>
+
+{% if attachments %}
+<div class="mt-4 pt-3 border-top">
+  <h2 class="h6 fw-semibold text-muted mb-2">
+    {{ "Anhang" if attachments | length == 1 else "Anhänge" }}
+  </h2>
+  <div class="d-flex flex-wrap gap-2">
+    {% for att in attachments %}
+      <a class="soc-attachment-link"
+         href="{{ url_for('member.message_attachment', name=circular.name, filename=att.name) }}">
+        <span class="soc-attachment-icon" aria-hidden="true">
+          {% if att.icon_kind == "pdf" %}
+            <svg width="24" height="24" viewBox="0 0 16 16" fill="currentColor">
+              <path d="M14 4.5V14a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V2a2 2 0 0 1 2-2h5.5L14 4.5zm-3 0A1.5 1.5 0 0 1 9.5 3V1H4a1 1 0 0 0-1 1v12a1 1 0 0 0 1 1h8a1 1 0 0 0 1-1V4.5h-2z"/>
+              <path d="M4.603 12.087a.81.81 0 0 1-.438-.42c-.195-.388-.13-.776.08-1.102.198-.307.526-.568.897-.787a7.68 7.68 0 0 1 1.482-.645 19.697 19.697 0 0 0 1.062-2.227 7.269 7.269 0 0 1-.43-1.295c-.086-.4-.119-.796-.046-1.136.075-.354.274-.672.65-.823.192-.077.4-.12.602-.077a.7.7 0 0 1 .477.365c.088.164.12.356.127.538.007.188-.012.396-.047.614-.084.51-.27 1.134-.52 1.794a10.954 10.954 0 0 0 .98 1.686 5.753 5.753 0 0 1 1.334.05c.364.066.734.195.96.465.12.144.193.32.2.518.007.192-.047.382-.138.563a1.04 1.04 0 0 1-.354.416.856.856 0 0 1-.51.138c-.331-.014-.654-.196-.933-.417a5.712 5.712 0 0 1-.911-.95 11.651 11.651 0 0 0-1.997.406 11.307 11.307 0 0 1-1.02 1.51c-.292.35-.609.656-.927.787a.793.793 0 0 1-.58.029z"/>
+            </svg>
+          {% elif att.icon_kind == "calendar" %}
+            <svg width="24" height="24" viewBox="0 0 16 16" fill="currentColor">
+              <path d="M3.5 0a.5.5 0 0 1 .5.5V1h8V.5a.5.5 0 0 1 1 0V1h1a2 2 0 0 1 2 2v11a2 2 0 0 1-2 2H2a2 2 0 0 1-2-2V3a2 2 0 0 1 2-2h1V.5a.5.5 0 0 1 .5-.5zM1 4v10a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1V4H1z"/>
+              <path d="M4.5 7a.5.5 0 0 0-.5.5v1a.5.5 0 0 0 .5.5h1a.5.5 0 0 0 .5-.5v-1a.5.5 0 0 0-.5-.5h-1zm3 0a.5.5 0 0 0-.5.5v1a.5.5 0 0 0 .5.5h1a.5.5 0 0 0 .5-.5v-1a.5.5 0 0 0-.5-.5h-1zm3 0a.5.5 0 0 0-.5.5v1a.5.5 0 0 0 .5.5h1a.5.5 0 0 0 .5-.5v-1a.5.5 0 0 0-.5-.5h-1z"/>
+            </svg>
+          {% elif att.icon_kind == "map" %}
+            <svg width="24" height="24" viewBox="0 0 16 16" fill="currentColor">
+              <path d="M8 16s6-5.686 6-10A6 6 0 0 0 2 6c0 4.314 6 10 6 10zm0-7a3 3 0 1 1 0-6 3 3 0 0 1 0 6z"/>
+            </svg>
+          {% elif att.icon_kind == "image" %}
+            <svg width="24" height="24" viewBox="0 0 16 16" fill="currentColor">
+              <path d="M6.002 5.5a1.5 1.5 0 1 1-3 0 1.5 1.5 0 0 1 3 0z"/>
+              <path d="M2.002 1a2 2 0 0 0-2 2v10a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V3a2 2 0 0 0-2-2h-12zm12 1a1 1 0 0 1 1 1v6.5l-3.777-1.947a.5.5 0 0 0-.577.093l-3.71 3.71-2.66-1.772a.5.5 0 0 0-.63.062L1.002 12V3a1 1 0 0 1 1-1h12z"/>
+            </svg>
+          {% else %}
+            <svg width="24" height="24" viewBox="0 0 16 16" fill="currentColor">
+              <path d="M14 4.5V14a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V2a2 2 0 0 1 2-2h5.5L14 4.5zm-3 0A1.5 1.5 0 0 1 9.5 3V1H4a1 1 0 0 0-1 1v12a1 1 0 0 0 1 1h8a1 1 0 0 0 1-1V4.5h-2z"/>
+            </svg>
+          {% endif %}
+        </span>
+        <div>
+          <div class="fw-semibold small">{{ att.name }}</div>
+          <div class="text-muted" style="font-size: 0.76rem;">
+            {{ att.type_label }} · {{ att.size_label }}
+          </div>
+        </div>
+      </a>
+    {% endfor %}
+  </div>
+</div>
+{% endif %}
+
+{% if newer_circular or older_circular %}
+<nav class="mt-4 pt-3 border-top d-flex flex-column flex-sm-row justify-content-between align-items-stretch gap-2 d-print-none"
+     aria-label="Nachbar-Chorbriefe">
+  {% if newer_circular %}
+    <a href="{{ url_for('member.message_show', name=newer_circular.name) }}"
+       class="btn btn-sm btn-outline-secondary soc-neighbor-btn text-start">
+      <div class="small soc-neighbor-sub">← Nächstjüngerer Chorbrief</div>
+      <div class="fw-semibold">
+        {{ newer_circular.title }}
+        {%- if newer_circular.id != 1 and newer_circular.created %}
+          <span class="fw-normal soc-neighbor-sub">({{ newer_circular.created.strftime("%d.%m.%Y") }})</span>
+        {%- endif %}
+      </div>
+    </a>
+  {% endif %}
+  {% if older_circular %}
+    <a href="{{ url_for('member.message_show', name=older_circular.name) }}"
+       class="btn btn-sm btn-outline-secondary soc-neighbor-btn text-start text-sm-end ms-sm-auto">
+      <div class="small soc-neighbor-sub">Nächstälterer Chorbrief →</div>
+      <div class="fw-semibold">
+        {{ older_circular.title }}
+        {%- if older_circular.id != 1 and older_circular.created %}
+          <span class="fw-normal soc-neighbor-sub">({{ older_circular.created.strftime("%d.%m.%Y") }})</span>
+        {%- endif %}
+      </div>
+    </a>
+  {% endif %}
+</nav>
+{% endif %}
+{% endblock %}
+
+{% block scripts_extra %}
+<script>
+  (function () {
+    var printBtn = document.getElementById("print-circular-btn");
+    if (printBtn) {
+      printBtn.addEventListener("click", function () {
+        window.print();
+      });
+    }
+  })();
+</script>
 {% endblock %}

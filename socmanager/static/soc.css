@@ -739,3 +739,71 @@ html.soc-fullscreen .soc-footer {
   border-top: 1px solid #e5e7eb;
   padding: 0.85rem 1rem 0;
 }
+
+/* Circular attachments */
+.soc-attachment-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.65rem;
+  padding: 0.55rem 0.85rem;
+  border: 1px solid #d1d5db;
+  border-radius: 0.5rem;
+  background-color: #f9fafb;
+  color: #111827;
+  text-decoration: none;
+  transition: border-color 0.15s ease, background-color 0.15s ease;
+}
+
+.soc-attachment-link:hover,
+.soc-attachment-link:focus-visible {
+  border-color: var(--soc-blue);
+  background-color: var(--soc-blue-tint);
+  color: var(--soc-blue);
+}
+
+.soc-attachment-icon {
+  flex-shrink: 0;
+  color: var(--soc-blue);
+}
+
+.soc-neighbor-btn .soc-neighbor-sub {
+  color: inherit;
+  opacity: 0.75;
+}
+
+.soc-neighbor-btn:hover .soc-neighbor-sub,
+.soc-neighbor-btn:focus-visible .soc-neighbor-sub,
+.soc-neighbor-btn:active .soc-neighbor-sub {
+  color: inherit;
+  opacity: 0.92;
+}
+
+/* Clean print output (replaces legacy POST printview toggle) */
+@media print {
+  body {
+    background: #ffffff !important;
+  }
+
+  .soc-bg,
+  .soc-sidebar-logo,
+  .soc-banner,
+  .soc-navbar,
+  .soc-subbar,
+  .soc-footer {
+    display: none !important;
+  }
+
+  .soc-frame {
+    margin: 0 !important;
+  }
+
+  .soc-box {
+    border: 0 !important;
+    border-radius: 0 !important;
+    box-shadow: none !important;
+  }
+
+  .soc-content {
+    padding: 0 !important;
+  }
+}
