@@ -324,7 +324,7 @@ html.soc-fullscreen .soc-fullscreen-brand {
 }
 
 /* Definition lists (e.g. soloists & orchestra on project.html) */
-.soc-content section[id] {
+.soc-content [id] {
   scroll-margin-top: 0.75rem;
 }
 
