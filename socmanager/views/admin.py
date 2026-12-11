@@ -33,7 +33,6 @@ from ..helpers.sepa import (
     SepaDirectDebitTx,
     build_pain008_xml,
     default_collection_date,
-    mask_iban,
 )
 from ..models import Member, Recording, Subscription
 
@@ -275,27 +274,24 @@ def _build_prenotifications(
     collection_date: datetime.date,
     creditor: SepaCreditor,
 ) -> list[PrenotificationPreview]:
-    grouped: dict[int, tuple[Member, list[tuple[str, int, str, str]]]] = {}
+    grouped: dict[int, tuple[Member, list[tuple[str, int, str]]]] = {}
 
     for item in snapshot.open_frst:
         desc_line = "Aufnahmen-Abonnement (Erstbeitrag)"
-        iban_masked = mask_iban(item.member.subscription_iban or "")
         grouped.setdefault(item.member.id, (item.member, []))[1].append(
-            (desc_line, item.subscription.amount, item.mandate_id, iban_masked)
+            (desc_line, item.subscription.amount, item.mandate_id)
         )
 
     for item in snapshot.open_rcur:
         desc_line = "Aufnahmen-Abonnement (Jahresbeitrag)"
-        iban_masked = mask_iban(item.member.subscription_iban or "")
         grouped.setdefault(item.member.id, (item.member, []))[1].append(
-            (desc_line, item.subscription.amount, item.mandate_id, iban_masked)
+            (desc_line, item.subscription.amount, item.mandate_id)
         )
 
     for item in snapshot.open_recordings:
         desc_line = f"Konzertaufnahme {item.title}"
-        iban_masked = mask_iban(item.recording.account_iban or "")
         grouped.setdefault(item.member.id, (item.member, []))[1].append(
-            (desc_line, item.recording.amount, item.mandate_id, iban_masked)
+            (desc_line, item.recording.amount, item.mandate_id)
         )
 
     previews: list[PrenotificationPreview] = []
@@ -305,8 +301,8 @@ def _build_prenotifications(
     ):
         total = sum(e[1] for e in entries)
         item_lines = [
-            f"- {label}: {amt:.2f} EUR (Mandatsreferenz: {mandate}, Konto: {iban_m})"
-            for label, amt, mandate, iban_m in entries
+            f"- {label}: {amt:.2f} EUR (Mandatsreferenz: {mandate})"
+            for label, amt, mandate in entries
         ]
         salutation = f"Liebe {member.firstname}," if member.gender == "female" else f"Lieber {member.firstname},"
         subject = "Schwäbischer Oratorienchor: Ankündigung SEPA-Lastschrift Aufnahmen"
@@ -364,7 +360,6 @@ def recordings_billing() -> str:
         retention_days=int(
             current_app.config.get("BANK_CLEANUP_RETENTION_DAYS", 14)
         ),
-        mask_iban=mask_iban,
     )
 
 

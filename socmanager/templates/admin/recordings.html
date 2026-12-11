@@ -62,8 +62,6 @@
             <tr>
               <th>Mandat</th>
               <th>Mitglied</th>
-              <th>Kontoinhaber</th>
-              <th>IBAN</th>
               <th>Abo-Beginn (DtOfSgntr)</th>
               <th class="text-end">Betrag</th>
             </tr>
@@ -73,8 +71,6 @@
             <tr>
               <td><code>m{{ sub_member.id }}-abo</code></td>
               <td>{{ sub_member.lastname }}, {{ sub_member.firstname }}</td>
-              <td>{{ sub_member.subscription_holder or "–" }}</td>
-              <td><code>{{ mask_iban(sub_member.subscription_iban or "") }}</code></td>
               <td>{{ sig_date.strftime("%d.%m.%Y") }}</td>
               <td class="text-end">{{ annual_amount }},00 €</td>
             </tr>
@@ -117,8 +113,7 @@
         </a>
       </div>
       <div class="col-12 col-lg-auto ms-lg-auto small text-muted">
-        Gläubiger-ID: <code>{{ creditor.creditor_id }}</code> ·
-        IBAN: <code>{{ creditor.iban }}</code> (<code>{{ creditor.bic }}</code>)
+        Gläubiger-ID: <code>{{ creditor.creditor_id }}</code>
       </div>
     </form>
   </div>
@@ -159,8 +154,6 @@
         <tr>
           <th>Mandat / EndToEndId</th>
           <th>Mitglied</th>
-          <th>Kontoinhaber</th>
-          <th>IBAN / BIC</th>
           <th>DtOfSgntr</th>
           <th class="text-end">Betrag</th>
         </tr>
@@ -170,11 +163,6 @@
         <tr>
           <td><code>{{ item.mandate_id }}</code></td>
           <td>{{ item.member.lastname }}, {{ item.member.firstname }}</td>
-          <td>{{ item.member.subscription_holder }}</td>
-          <td>
-            <code>{{ item.member.subscription_iban }}</code>
-            <span class="text-muted">({{ item.member.subscription_bic }})</span>
-          </td>
           <td>{{ item.signature_date.strftime("%Y-%m-%d") }}</td>
           <td class="text-end fw-semibold">{{ item.subscription.amount }},00 €</td>
         </tr>
@@ -222,8 +210,6 @@
         <tr>
           <th>Mandat / EndToEndId</th>
           <th>Mitglied</th>
-          <th>Kontoinhaber</th>
-          <th>IBAN / BIC</th>
           <th>Urspr. Mandat (DtOfSgntr)</th>
           <th>Angelegt</th>
           <th class="text-end">Betrag</th>
@@ -234,11 +220,6 @@
         <tr>
           <td><code>{{ item.mandate_id }}</code></td>
           <td>{{ item.member.lastname }}, {{ item.member.firstname }}</td>
-          <td>{{ item.member.subscription_holder }}</td>
-          <td>
-            <code>{{ item.member.subscription_iban }}</code>
-            <span class="text-muted">({{ item.member.subscription_bic }})</span>
-          </td>
           <td>{{ item.signature_date.strftime("%Y-%m-%d") }}</td>
           <td>{{ item.subscription.created.strftime("%Y-%m-%d") }}</td>
           <td class="text-end fw-semibold">{{ item.subscription.amount }},00 €</td>
@@ -258,7 +239,7 @@
       <form action="{{ url_for('admin.recordings_cleanup_bank_data') }}"
             method="post"
             class="d-inline"
-            onsubmit="return confirm('Bankdaten (Kontoinhaber, IBAN, BIC) bei {{ snapshot.cleanable_subscriptions | length }} beendeten Abonnement(s) aus der Datenbank löschen?');">
+            onsubmit="return confirm('Alte Bankdaten bei {{ snapshot.cleanable_subscriptions | length }} beendeten Abonnement(s) aus der Datenbank löschen?');">
         {{ cleanup_form.csrf_token }}
         <input type="hidden" name="target" value="subscriptions">
         <button type="submit" class="btn btn-sm btn-outline-danger d-inline-flex align-items-center gap-1">
@@ -282,8 +263,6 @@
           <thead>
             <tr>
               <th>Mitglied</th>
-              <th>Kontoinhaber</th>
-              <th>IBAN / BIC</th>
               <th>Letzter Einzug</th>
             </tr>
           </thead>
@@ -291,11 +270,6 @@
             {% for sub_member, last_payed in snapshot.cleanable_subscriptions %}
             <tr>
               <td>{{ sub_member.lastname }}, {{ sub_member.firstname }} (<code>m{{ sub_member.id }}</code>)</td>
-              <td>{{ sub_member.subscription_holder or "–" }}</td>
-              <td>
-                <code>{{ mask_iban(sub_member.subscription_iban or "") }}</code>
-                <span class="text-muted">({{ sub_member.subscription_bic or "–" }})</span>
-              </td>
               <td>{{ last_payed.strftime("%Y-%m-%d") }}</td>
             </tr>
             {% endfor %}
@@ -343,8 +317,6 @@
           <th>Mandat / EndToEndId</th>
           <th>Mitglied</th>
           <th>Aufnahme</th>
-          <th>Kontoinhaber</th>
-          <th>IBAN / BIC</th>
           <th>DtOfSgntr</th>
           <th class="text-end">Betrag</th>
         </tr>
@@ -355,11 +327,6 @@
           <td><code>{{ item.mandate_id }}</code></td>
           <td>{{ item.member.lastname }}, {{ item.member.firstname }}</td>
           <td>{{ item.title }}</td>
-          <td>{{ item.recording.account_holder }}</td>
-          <td>
-            <code>{{ item.recording.account_iban }}</code>
-            <span class="text-muted">({{ item.recording.account_bic }})</span>
-          </td>
           <td>{{ item.signature_date.strftime("%Y-%m-%d") }}</td>
           <td class="text-end fw-semibold">{{ item.recording.amount }},00 €</td>
         </tr>
@@ -376,7 +343,7 @@
       <form action="{{ url_for('admin.recordings_cleanup_bank_data') }}"
             method="post"
             class="d-inline"
-            onsubmit="return confirm('Bankdaten (Kontoinhaber, IBAN, BIC) bei {{ snapshot.cleanable_recordings | length }} abgeschlossenen Einzelkauf-Position(en) aus der Datenbank löschen?');">
+            onsubmit="return confirm('Alte Bankdaten bei {{ snapshot.cleanable_recordings | length }} abgeschlossenen Einzelkauf-Position(en) aus der Datenbank löschen?');">
         {{ cleanup_form.csrf_token }}
         <input type="hidden" name="target" value="recordings">
         <button type="submit" class="btn btn-sm btn-outline-danger d-inline-flex align-items-center gap-1">
@@ -401,8 +368,6 @@
             <tr>
               <th>Mitglied</th>
               <th>Aufnahme</th>
-              <th>Kontoinhaber</th>
-              <th>IBAN / BIC</th>
               <th>Eingezogen am</th>
             </tr>
           </thead>
@@ -411,11 +376,6 @@
             <tr>
               <td>{{ rec.member.lastname }}, {{ rec.member.firstname }} (<code>m{{ rec.member_id }}</code>)</td>
               <td><code>{{ rec.tag.name.lower() }}</code></td>
-              <td>{{ rec.account_holder or "–" }}</td>
-              <td>
-                <code>{{ mask_iban(rec.account_iban or "") }}</code>
-                <span class="text-muted">({{ rec.account_bic or "–" }})</span>
-              </td>
               <td>{{ rec.payed.strftime("%Y-%m-%d") if rec.payed else "–" }}</td>
             </tr>
             {% endfor %}
