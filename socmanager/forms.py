@@ -1,8 +1,23 @@
 import re
 
 from flask_wtf import FlaskForm
-from wtforms import HiddenField, PasswordField, SelectField, StringField, SubmitField
-from wtforms.validators import DataRequired, Length, Optional, ValidationError
+from wtforms import (
+    DateField,
+    HiddenField,
+    IntegerField,
+    PasswordField,
+    SelectField,
+    StringField,
+    SubmitField,
+)
+from wtforms.validators import (
+    AnyOf,
+    DataRequired,
+    Length,
+    NumberRange,
+    Optional,
+    ValidationError,
+)
 
 EMAIL_PATTERN = re.compile(
     r'^[a-zA-Z0-9!#$%&\\"*=?^\'()|~_\-.+/]+@([a-zA-Z0-9\-]+\.)+[a-zA-Z]{2,8}$'
@@ -59,3 +74,40 @@ class LoginForm(FlaskForm):
 
 class LogoutForm(FlaskForm):
     logout = SubmitField("Ausloggen")
+
+
+class GenerateRenewalsForm(FlaskForm):
+    billing_year = IntegerField(
+        "Abrechnungsjahr",
+        validators=[
+            DataRequired(message="Notwendige Angabe."),
+            NumberRange(min=2020, max=2100, message="Ungültiges Jahr."),
+        ],
+    )
+    submit = SubmitField("Jahresbeiträge anlegen")
+
+
+class SepaExportForm(FlaskForm):
+    collection_date = DateField(
+        "Fälligkeitsdatum (ReqdColltnDt)",
+        format="%Y-%m-%d",
+        validators=[DataRequired(message="Bitte Fälligkeitsdatum angeben.")],
+    )
+
+
+class MarkPaidForm(FlaskForm):
+    batch = HiddenField(
+        validators=[
+            DataRequired(),
+            AnyOf(["frst", "rcur", "recording", "all"]),
+        ]
+    )
+
+
+class SendPrenotifyForm(FlaskForm):
+    collection_date = DateField(
+        "Fälligkeitsdatum (ReqdColltnDt)",
+        format="%Y-%m-%d",
+        validators=[DataRequired(message="Bitte Fälligkeitsdatum angeben.")],
+    )
+    submit = SubmitField("Vorabankündigungen jetzt versenden")

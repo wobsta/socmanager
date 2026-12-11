@@ -1,0 +1,421 @@
+{% extends "base.html" %}
+
+{% block title %}Verwaltung: Aufnahmen-Abrechnung (SEPA) – Schwäbischer Oratorienchor{% endblock %}
+
+{% block content %}
+<div class="d-flex flex-wrap justify-content-between align-items-baseline gap-2 mb-3">
+  <h1 class="mb-0">Aufnahmen &amp; Abonnements – SEPA-Abrechnung</h1>
+  <span class="badge text-bg-secondary">
+    {{ snapshot.active_subscribers | length }} aktive Abos
+  </span>
+</div>
+
+{% for category, message in get_flashed_messages(with_categories=true) %}
+  <div class="alert alert-{{ category }} alert-dismissible fade show" role="alert">
+    {{ message }}
+    <button type="button" class="btn-close" data-bs-dismiss="alert" aria-label="Schließen"></button>
+  </div>
+{% endfor %}
+
+{# --- Step 1: Generate annual renewal rows for existing subscribers --- #}
+<section class="card mb-4">
+  <div class="card-header fw-semibold d-flex flex-wrap justify-content-between align-items-center gap-2">
+    <span>1. Jahresbeiträge ({{ annual_amount }} €) für Bestands-Abos erzeugen</span>
+    <span class="badge {% if snapshot.eligible_renewals %}text-bg-warning{% else %}text-bg-success{% endif %}">
+      {% if snapshot.eligible_renewals %}
+        {{ snapshot.eligible_renewals | length }} Bestands-Abo(s) für {{ snapshot.billing_year }} offen
+      {% else %}
+        Alle Bestands-Abos für {{ snapshot.billing_year }} angelegt
+      {% endif %}
+    </span>
+  </div>
+  <div class="card-body">
+    <p class="mb-3 small text-muted">
+      Legt für alle aktiven Abonnenten mit Abo-Beginn vor dem Abrechnungsjahr, die noch keinen offenen oder im Abrechnungsjahr erzeugten Beitrag haben, jeweils eine Folge-Lastschrift über <strong>{{ annual_amount }} €</strong> an.
+    </p>
+    <form action="{{ url_for('admin.recordings_generate_renewals') }}" method="post" class="row g-2 align-items-end">
+      {{ renewals_form.hidden_tag() }}
+      <div class="col-auto">
+        <label for="{{ renewals_form.billing_year.id }}" class="form-label small fw-semibold mb-1">
+          {{ renewals_form.billing_year.label.text }}
+        </label>
+        {{ renewals_form.billing_year(class="form-control form-control-sm", style="width: 7rem;") }}
+      </div>
+      <div class="col-auto">
+        <button type="submit"
+                class="btn btn-sm btn-primary"
+                {% if not snapshot.eligible_renewals %}disabled{% endif %}>
+          Jahresbeiträge ({{ annual_amount }} €) für {{ snapshot.billing_year }} anlegen
+          {% if snapshot.eligible_renewals %}({{ snapshot.eligible_renewals | length }}){% endif %}
+        </button>
+      </div>
+    </form>
+
+    {% if snapshot.eligible_renewals %}
+    <details class="mt-3">
+      <summary class="small fw-semibold text-secondary" style="cursor: pointer;">
+        Vorschau der {{ snapshot.eligible_renewals | length }} Bestands-Abonnenten anzeigen
+      </summary>
+      <div class="table-responsive mt-2">
+        <table class="table table-sm table-striped align-middle mb-0 small">
+          <thead>
+            <tr>
+              <th>Mandat</th>
+              <th>Mitglied</th>
+              <th>Kontoinhaber</th>
+              <th>IBAN</th>
+              <th>Abo-Beginn (DtOfSgntr)</th>
+              <th class="text-end">Betrag</th>
+            </tr>
+          </thead>
+          <tbody>
+            {% for sub_member, sig_date in snapshot.eligible_renewals %}
+            <tr>
+              <td><code>m{{ sub_member.id }}-abo</code></td>
+              <td>{{ sub_member.lastname }}, {{ sub_member.firstname }}</td>
+              <td>{{ sub_member.subscription_holder or "–" }}</td>
+              <td><code>{{ mask_iban(sub_member.subscription_iban or "") }}</code></td>
+              <td>{{ sig_date.strftime("%d.%m.%Y") }}</td>
+              <td class="text-end">{{ annual_amount }},00 €</td>
+            </tr>
+            {% endfor %}
+          </tbody>
+        </table>
+      </div>
+    </details>
+    {% endif %}
+  </div>
+</section>
+
+{# --- Step 2: SEPA pain.008.003.02 XML export & pre-notifications --- #}
+{% set total_open_count = (snapshot.open_frst | length) + (snapshot.open_rcur | length) + (snapshot.open_recordings | length) %}
+{% set sum_frst = snapshot.open_frst | map(attribute='subscription.amount') | sum %}
+{% set sum_rcur = snapshot.open_rcur | map(attribute='subscription.amount') | sum %}
+{% set sum_rec = snapshot.open_recordings | map(attribute='recording.amount') | sum %}
+
+<section class="card mb-4">
+  <div class="card-header fw-semibold d-flex flex-wrap justify-content-between align-items-center gap-2">
+    <span>2. SEPA-Lastschriftdateien (<code>pain.008.003.02</code>) &amp; Vorabankündigung</span>
+    <span class="badge text-bg-primary">
+      {{ total_open_count }} offene Position(en) · {{ sum_frst + sum_rcur + sum_rec }},00 € gesamt
+    </span>
+  </div>
+  <div class="card-body">
+    <form id="sepa-export-form" action="{{ url_for('admin.recordings_sepa_xml') }}" method="post" class="row g-3 align-items-end">
+      {{ sepa_form.hidden_tag() }}
+      <div class="col-sm-auto">
+        <label for="{{ sepa_form.collection_date.id }}" class="form-label small fw-semibold mb-1">
+          {{ sepa_form.collection_date.label.text }}
+        </label>
+        {{ sepa_form.collection_date(class="form-control form-control-sm", id="sepa-collection-date") }}
+      </div>
+      <div class="col-sm-auto">
+        <a id="prenotify-link"
+           href="{{ url_for('admin.recordings_prenotify', collection_date=collection_date.isoformat()) }}"
+           class="btn btn-sm btn-outline-primary {% if total_open_count == 0 %}disabled{% endif %}">
+          SEPA-Vorabankündigungen prüfen / versenden
+        </a>
+      </div>
+      <div class="col-12 col-lg-auto ms-lg-auto small text-muted">
+        Gläubiger-ID: <code>{{ creditor.creditor_id }}</code> ·
+        IBAN: <code>{{ creditor.iban }}</code> (<code>{{ creditor.bic }}</code>)
+      </div>
+    </form>
+
+    {% if total_open_count > 0 %}
+    <div class="mt-3 pt-3 border-top d-flex flex-wrap justify-content-between align-items-center gap-2">
+      <span class="small text-muted">
+        Nach erfolgreichem Bank-Upload können die Pakete einzeln unten oder gesamt als eingezogen markiert werden:
+      </span>
+      <form action="{{ url_for('admin.recordings_mark_paid') }}"
+            method="post"
+            onsubmit="return confirm('Alle {{ total_open_count }} offenen Lastschrift-Positionen als eingezogen (payed) markieren?');">
+        {{ mark_paid_form.csrf_token }}
+        <input type="hidden" name="batch" value="all">
+        <button type="submit" class="btn btn-sm btn-outline-success">
+          Alle {{ total_open_count }} offenen Positionen als eingezogen markieren
+        </button>
+      </form>
+    </div>
+    {% endif %}
+  </div>
+</section>
+
+{# --- Batch 2a: FRST Subscriptions --- #}
+<section class="card mb-4">
+  <div class="card-header d-flex flex-wrap justify-content-between align-items-center gap-2">
+    <div>
+      <strong>Erst-Abos (<code>FRST</code> · <code>soc cd abo frst</code>)</strong>
+      <span class="badge text-bg-secondary ms-1">{{ snapshot.open_frst | length }} · {{ sum_frst }},00 €</span>
+    </div>
+    <div class="d-flex flex-wrap gap-2">
+      <button type="submit"
+              form="sepa-export-form"
+              name="download_batch"
+              value="frst"
+              class="btn btn-sm btn-primary"
+              {% if not snapshot.open_frst %}disabled{% endif %}>
+        <code>subscription_frst_{{ today_stamp }}.xml</code> herunterladen
+      </button>
+      {% if snapshot.open_frst %}
+      <form action="{{ url_for('admin.recordings_mark_paid') }}"
+            method="post"
+            class="d-inline"
+            onsubmit="return confirm('{{ snapshot.open_frst | length }} Erst-Abo(s) als eingezogen markieren?');">
+        {{ mark_paid_form.csrf_token }}
+        <input type="hidden" name="batch" value="frst">
+        <button type="submit" class="btn btn-sm btn-outline-success">Als eingezogen markieren</button>
+      </form>
+      {% endif %}
+    </div>
+  </div>
+  {% if snapshot.open_frst %}
+  <div class="table-responsive">
+    <table class="table table-sm table-hover align-middle mb-0 small">
+      <thead class="table-light">
+        <tr>
+          <th>Mandat / EndToEndId</th>
+          <th>Mitglied</th>
+          <th>Kontoinhaber</th>
+          <th>IBAN / BIC</th>
+          <th>DtOfSgntr</th>
+          <th class="text-end">Betrag</th>
+        </tr>
+      </thead>
+      <tbody>
+        {% for item in snapshot.open_frst %}
+        <tr>
+          <td><code>{{ item.mandate_id }}</code></td>
+          <td>{{ item.member.lastname }}, {{ item.member.firstname }}</td>
+          <td>{{ item.member.subscription_holder }}</td>
+          <td>
+            <code>{{ item.member.subscription_iban }}</code>
+            <span class="text-muted">({{ item.member.subscription_bic }})</span>
+          </td>
+          <td>{{ item.signature_date.strftime("%Y-%m-%d") }}</td>
+          <td class="text-end fw-semibold">{{ item.subscription.amount }},00 €</td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+  {% else %}
+  <div class="card-body py-2 small text-muted">Keine offenen Erst-Abos vorhanden.</div>
+  {% endif %}
+</section>
+
+{# --- Batch 2b: RCUR Subscriptions --- #}
+<section class="card mb-4">
+  <div class="card-header d-flex flex-wrap justify-content-between align-items-center gap-2">
+    <div>
+      <strong>Folge-Abos (<code>RCUR</code> · <code>soc cd abo rcur</code>)</strong>
+      <span class="badge text-bg-secondary ms-1">{{ snapshot.open_rcur | length }} · {{ sum_rcur }},00 €</span>
+    </div>
+    <div class="d-flex flex-wrap gap-2">
+      <button type="submit"
+              form="sepa-export-form"
+              name="download_batch"
+              value="rcur"
+              class="btn btn-sm btn-primary"
+              {% if not snapshot.open_rcur %}disabled{% endif %}>
+        <code>subscription_rcur_{{ today_stamp }}.xml</code> herunterladen
+      </button>
+      {% if snapshot.open_rcur %}
+      <form action="{{ url_for('admin.recordings_mark_paid') }}"
+            method="post"
+            class="d-inline"
+            onsubmit="return confirm('{{ snapshot.open_rcur | length }} Folge-Abo(s) als eingezogen markieren?');">
+        {{ mark_paid_form.csrf_token }}
+        <input type="hidden" name="batch" value="rcur">
+        <button type="submit" class="btn btn-sm btn-outline-success">Als eingezogen markieren</button>
+      </form>
+      {% endif %}
+    </div>
+  </div>
+  {% if snapshot.open_rcur %}
+  <div class="table-responsive">
+    <table class="table table-sm table-hover align-middle mb-0 small">
+      <thead class="table-light">
+        <tr>
+          <th>Mandat / EndToEndId</th>
+          <th>Mitglied</th>
+          <th>Kontoinhaber</th>
+          <th>IBAN / BIC</th>
+          <th>Urspr. Mandat (DtOfSgntr)</th>
+          <th>Angelegt</th>
+          <th class="text-end">Betrag</th>
+        </tr>
+      </thead>
+      <tbody>
+        {% for item in snapshot.open_rcur %}
+        <tr>
+          <td><code>{{ item.mandate_id }}</code></td>
+          <td>{{ item.member.lastname }}, {{ item.member.firstname }}</td>
+          <td>{{ item.member.subscription_holder }}</td>
+          <td>
+            <code>{{ item.member.subscription_iban }}</code>
+            <span class="text-muted">({{ item.member.subscription_bic }})</span>
+          </td>
+          <td>{{ item.signature_date.strftime("%Y-%m-%d") }}</td>
+          <td>{{ item.subscription.created.strftime("%Y-%m-%d") }}</td>
+          <td class="text-end fw-semibold">{{ item.subscription.amount }},00 €</td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+  {% else %}
+  <div class="card-body py-2 small text-muted">
+    Keine offenen Folge-Abos vorhanden (ggf. oben in Schritt 1 Jahresbeiträge erzeugen).
+  </div>
+  {% endif %}
+</section>
+
+{# --- Batch 2c: OOFF Single Recording Purchases --- #}
+<section class="card mb-4">
+  <div class="card-header d-flex flex-wrap justify-content-between align-items-center gap-2">
+    <div>
+      <strong>Einzelkäufe Aufnahmen (<code>OOFF</code> · <code>soc cd</code>)</strong>
+      <span class="badge text-bg-secondary ms-1">{{ snapshot.open_recordings | length }} · {{ sum_rec }},00 €</span>
+    </div>
+    <div class="d-flex flex-wrap gap-2">
+      <button type="submit"
+              form="sepa-export-form"
+              name="download_batch"
+              value="recording"
+              class="btn btn-sm btn-primary"
+              {% if not snapshot.open_recordings %}disabled{% endif %}>
+        <code>recording_{{ today_stamp }}.xml</code> herunterladen
+      </button>
+      {% if snapshot.open_recordings %}
+      <form action="{{ url_for('admin.recordings_mark_paid') }}"
+            method="post"
+            class="d-inline"
+            onsubmit="return confirm('{{ snapshot.open_recordings | length }} Einzelkauf-Position(en) als eingezogen markieren?');">
+        {{ mark_paid_form.csrf_token }}
+        <input type="hidden" name="batch" value="recording">
+        <button type="submit" class="btn btn-sm btn-outline-success">Als eingezogen markieren</button>
+      </form>
+      {% endif %}
+    </div>
+  </div>
+  {% if snapshot.open_recordings %}
+  <div class="table-responsive">
+    <table class="table table-sm table-hover align-middle mb-0 small">
+      <thead class="table-light">
+        <tr>
+          <th>Mandat / EndToEndId</th>
+          <th>Mitglied</th>
+          <th>Aufnahme</th>
+          <th>Kontoinhaber</th>
+          <th>IBAN / BIC</th>
+          <th>DtOfSgntr</th>
+          <th class="text-end">Betrag</th>
+        </tr>
+      </thead>
+      <tbody>
+        {% for item in snapshot.open_recordings %}
+        <tr>
+          <td><code>{{ item.mandate_id }}</code></td>
+          <td>{{ item.member.lastname }}, {{ item.member.firstname }}</td>
+          <td>{{ item.title }}</td>
+          <td>{{ item.recording.account_holder }}</td>
+          <td>
+            <code>{{ item.recording.account_iban }}</code>
+            <span class="text-muted">({{ item.recording.account_bic }})</span>
+          </td>
+          <td>{{ item.signature_date.strftime("%Y-%m-%d") }}</td>
+          <td class="text-end fw-semibold">{{ item.recording.amount }},00 €</td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+  {% else %}
+  <div class="card-body py-2 small text-muted">Keine offenen Einzelkäufe vorhanden.</div>
+  {% endif %}
+</section>
+
+{# --- Recently settled items --- #}
+<details class="mt-4">
+  <summary class="fw-semibold text-secondary" style="cursor: pointer;">
+    Zuletzt abgerechnete Abonnements &amp; Einzelkäufe anzeigen
+  </summary>
+  <div class="row g-3 mt-1">
+    <div class="col-lg-6">
+      <div class="card">
+        <div class="card-header small fw-semibold">Letzte abgerechnete Abo-Beiträge</div>
+        <div class="table-responsive">
+          <table class="table table-sm mb-0 small">
+            <thead>
+              <tr>
+                <th>Mitglied</th>
+                <th>Angelegt</th>
+                <th>Eingezogen</th>
+                <th class="text-end">Betrag</th>
+              </tr>
+            </thead>
+            <tbody>
+              {% for sub in snapshot.recent_paid_subs %}
+              <tr>
+                <td>{{ sub.member.lastname }}, {{ sub.member.firstname }} (<code>m{{ sub.member_id }}</code>)</td>
+                <td>{{ sub.created.strftime("%Y-%m-%d") }}</td>
+                <td>{{ sub.payed.strftime("%Y-%m-%d") if sub.payed else "–" }}</td>
+                <td class="text-end">{{ sub.amount }},00 €</td>
+              </tr>
+              {% else %}
+              <tr><td colspan="4" class="text-muted">Noch keine abgerechneten Abo-Beiträge.</td></tr>
+              {% endfor %}
+            </tbody>
+          </table>
+        </div>
+      </div>
+    </div>
+    <div class="col-lg-6">
+      <div class="card">
+        <div class="card-header small fw-semibold">Letzte abgerechnete Einzelkäufe</div>
+        <div class="table-responsive">
+          <table class="table table-sm mb-0 small">
+            <thead>
+              <tr>
+                <th>Mitglied</th>
+                <th>Aufnahme</th>
+                <th>Eingezogen</th>
+                <th class="text-end">Betrag</th>
+              </tr>
+            </thead>
+            <tbody>
+              {% for rec in snapshot.recent_paid_recs %}
+              <tr>
+                <td>{{ rec.member.lastname }}, {{ rec.member.firstname }} (<code>m{{ rec.member_id }}</code>)</td>
+                <td><code>{{ rec.tag.recording or rec.tag.name }}</code></td>
+                <td>{{ rec.payed.strftime("%Y-%m-%d") if rec.payed else "–" }}</td>
+                <td class="text-end">{{ rec.amount }},00 €</td>
+              </tr>
+              {% else %}
+              <tr><td colspan="4" class="text-muted">Noch keine abgerechneten Einzelkäufe.</td></tr>
+              {% endfor %}
+            </tbody>
+          </table>
+        </div>
+      </div>
+    </div>
+  </div>
+</details>
+{% endblock %}
+
+{% block scripts_extra %}
+<script>
+  (function () {
+    var dateInput = document.getElementById("sepa-collection-date");
+    var preLink = document.getElementById("prenotify-link");
+    if (!dateInput || !preLink) return;
+    var baseUrl = "{{ url_for('admin.recordings_prenotify') }}";
+    dateInput.addEventListener("change", function () {
+      if (dateInput.value) {
+        preLink.href = baseUrl + "?collection_date=" + encodeURIComponent(dateInput.value);
+      }
+    });
+  })();
+</script>
+{% endblock %}

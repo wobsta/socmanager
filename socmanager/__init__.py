@@ -85,9 +85,11 @@ def create_app(test_config: dict | None = None) -> Flask:
             "current_year": date.today().year,
         }
 
+    from .views.admin import bp as admin_bp
     from .views.member import bp as member_bp
     from .views.public import bp as public_bp
 
     app.register_blueprint(public_bp)
     app.register_blueprint(member_bp)
+    app.register_blueprint(admin_bp)
     return app

@@ -1,0 +1,12 @@
+{% extends "base.html" %}
+
+{% block title %}Verwaltung: {{ page_title }} – Schwäbischer Oratorienchor{% endblock %}
+
+{% block content %}
+<h1>{{ heading }}</h1>
+<div class="alert alert-secondary mb-0" role="note">
+  Dieser Verwaltungsbereich wird im Rahmen des Flask-Umbaus in einem der nächsten Schritte freigeschaltet.
+  Die Jahresend-Abrechnung für Aufnahmen &amp; Abonnements steht bereits unter
+  <a href="{{ url_for('admin.recordings_billing') }}">Aufnahmen-Abrechnung</a> bereit.
+</div>
+{% endblock %}

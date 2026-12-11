@@ -1,0 +1,75 @@
+{% extends "base.html" %}
+
+{% block title %}Verwaltung: SEPA-Vorabankündigungen – Schwäbischer Oratorienchor{% endblock %}
+
+{% block content %}
+<div class="d-flex flex-wrap justify-content-between align-items-baseline gap-2 mb-3">
+  <h1 class="mb-0">SEPA-Vorabankündigungen (Aufnahmen &amp; Abos)</h1>
+  <a href="{{ url_for('admin.recordings_billing', collection_date=collection_date.isoformat()) }}"
+     class="btn btn-sm btn-outline-secondary">
+    ← Zurück zur Aufnahmen-Abrechnung
+  </a>
+</div>
+
+{% for category, message in get_flashed_messages(with_categories=true) %}
+  <div class="alert alert-{{ category }} alert-dismissible fade show" role="alert">
+    {{ message }}
+    <button type="button" class="btn-close" data-bs-dismiss="alert" aria-label="Schließen"></button>
+  </div>
+{% endfor %}
+
+{% if dev_mode %}
+<div class="alert alert-warning small" role="note">
+  <strong>Entwicklungsmodus (<code>DEV = True</code>):</strong>
+  Ein Klick auf „Vorabankündigungen jetzt versenden“ führt einen sicheren Testlauf ohne SMTP-Verbindung durch, damit keine E-Mails an Testadressen verschickt werden.
+</div>
+{% endif %}
+
+<div class="card mb-4">
+  <div class="card-body">
+    <form action="{{ url_for('admin.recordings_prenotify') }}"
+          method="post"
+          class="row g-3 align-items-end"
+          onsubmit="return confirm('SEPA-Vorabankündigung an {{ previews | length }} Mitglied(er) versenden?');">
+      {{ form.hidden_tag() }}
+      <div class="col-sm-auto">
+        <label for="{{ form.collection_date.id }}" class="form-label small fw-semibold mb-1">
+          {{ form.collection_date.label.text }}
+        </label>
+        {{ form.collection_date(class="form-control form-control-sm") }}
+      </div>
+      <div class="col-sm-auto">
+        {{ form.submit(class="btn btn-sm btn-primary", disabled=(previews | length == 0)) }}
+      </div>
+      <div class="col-12 col-md-auto ms-md-auto small text-muted">
+        {{ previews | length }} Empfänger zusammengefasst aus allen offenen Lastschriften
+      </div>
+    </form>
+  </div>
+</div>
+
+{% for p in previews %}
+<div class="card mb-3">
+  <div class="card-header small d-flex flex-wrap justify-content-between align-items-center gap-2">
+    <span>
+      <strong>{{ p.member.lastname }}, {{ p.member.firstname }}</strong>
+      (<code>m{{ p.member.id }}</code>) →
+      {% if p.recipient_email %}
+        <code>{{ p.recipient_email }}</code>
+      {% else %}
+        <span class="badge text-bg-danger">keine E-Mail hinterlegt</span>
+      {% endif %}
+    </span>
+    <span class="fw-semibold">{{ p.total_eur }},00 €</span>
+  </div>
+  <div class="card-body py-2">
+    <div class="small text-muted mb-1">Betreff: <strong>{{ p.subject }}</strong></div>
+    <pre class="small mb-0 bg-light p-2 rounded border" style="white-space: pre-wrap;">{{ p.body }}</pre>
+  </div>
+</div>
+{% else %}
+<div class="alert alert-secondary mb-0">
+  Aktuell sind keine offenen Lastschriften für eine SEPA-Vorabankündigung vorhanden.
+</div>
+{% endfor %}
+{% endblock %}
