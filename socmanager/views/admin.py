@@ -561,6 +561,13 @@ def recordings_prenotify():
     )
 
 
+@bp.route("/")
+@bp.route("/index.html")
+@admin_required
+def admin_index() -> Response:
+    return redirect(url_for("admin.members_placeholder"))
+
+
 @bp.route("/members.html")
 @admin_required
 def members_placeholder() -> str:
