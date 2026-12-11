@@ -269,6 +269,20 @@ def _parse_billing_year(raw: str | None) -> int:
     return datetime.date.today().year
 
 
+PERSONAL_EMAIL_CLOSING = (
+    "Liebe Grüße\n"
+    "\n"
+    "\n"
+    "André\n"
+    "\n"
+    "-- \n"
+    r"by   _ _      _" "\n"
+    r"    / \ \    / )" "\n"
+    r"   / _ \ \/\/ /   André Wobst, info@schwaebischer-oratorienchor.de" "\n"
+    r"  (_/ \_)_/\_/    Ulmer Straße 248, 86156 Augsburg, 0160 9380 4217" "\n"
+)
+
+
 def _build_prenotifications(
     snapshot: BillingSnapshot,
     collection_date: datetime.date,
@@ -315,8 +329,7 @@ def _build_prenotifications(
             + f"\n\nGesamtbetrag: {total:.2f} EUR\n"
             f"Gläubiger-Identifikationsnummer: {creditor.creditor_id}\n"
             f"Zahlungsempfänger: {creditor.name}\n\n"
-            f"Herzliche Grüße\n"
-            f"Schwäbischer Oratorienchor e.V.\n"
+            + PERSONAL_EMAIL_CLOSING
         )
         previews.append(
             PrenotificationPreview(
