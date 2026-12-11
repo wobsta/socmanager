@@ -3,6 +3,12 @@ from decimal import Decimal, InvalidOperation
 import re
 
 from flask_wtf import FlaskForm
+
+try:
+    from wtforms import SelectChoice as _select_choice
+except ImportError:  # WTForms < 3.3 fallback
+    def _select_choice(value: str, label: str):  # type: ignore[misc]
+        return (value, label)
 from wtforms import (
     BooleanField,
     DateField,
@@ -55,7 +61,7 @@ def validate_email_list(form: FlaskForm, field: StringField) -> None:
 class NewsletterForm(FlaskForm):
     gender = SelectField(
         "Anrede",
-        choices=[("female", "Frau"), ("male", "Herr")],
+        choices=[_select_choice("female", "Frau"), _select_choice("male", "Herr")],
         validators=[DataRequired(message="Notwendige Angabe.")],
     )
     name = StringField(
