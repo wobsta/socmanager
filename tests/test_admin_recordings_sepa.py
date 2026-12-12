@@ -299,6 +299,9 @@ def test_admin_recordings_end_to_end_renewals_sepa_xml_prenotify_and_cleanup(
     overview_html = c.get("/member/admin/recordings.html?year=2026").get_data(
         as_text=True
     )
+    # Complimentary Tonmeister account (no IBAN / no Subscription rows) is excluded from counter
+    assert "2 aktive Abos" in overview_html
+    assert "3 aktive Abos" not in overview_html
     assert ",00 €" not in overview_html
     assert ",00&nbsp;€" in overview_html
     assert "text-end text-nowrap" in overview_html

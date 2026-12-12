@@ -128,13 +128,16 @@ def _load_billing_snapshot(session: Session, billing_year: int) -> BillingSnapsh
                 )
             )
 
-    active_subscribers = list(
-        session.scalars(
-            select(Member)
-            .where(Member.subscription_active.is_(True))
-            .order_by(Member.lastname, Member.firstname, Member.id)
-        ).all()
-    )
+    raw_active_subscribers = session.scalars(
+        select(Member)
+        .where(Member.subscription_active.is_(True))
+        .order_by(Member.lastname, Member.firstname, Member.id)
+    ).all()
+    active_subscribers = [
+        m
+        for m in raw_active_subscribers
+        if subs_by_member.get(m.id) and (m.subscription_iban or "").strip()
+    ]
 
     eligible_renewals: list[tuple[Member, datetime.date]] = []
     for member in active_subscribers:
