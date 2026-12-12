@@ -630,6 +630,70 @@ def _build_recording_catalog(session, tags: list[Tag]) -> list[dict]:
     return catalog
 
 
+def _build_archive_stats(session, tags: list[Tag]) -> dict | None:
+    """Compute archive-wide track duration (single format, excluding ZIPs) and MP3/FLAC/WAV byte sums."""
+    if not tags:
+        return None
+    tag_ids = [t.id for t in tags]
+    rows = session.execute(
+        select(
+            RecordingFile.tag_id,
+            RecordingFile.filename,
+            RecordingFile.duration,
+            RecordingFile.size,
+        ).where(RecordingFile.tag_id.in_(tag_ids))
+    ).all()
+
+    size_by_fmt: dict[str, int] = {"mp3": 0, "flac": 0, "wav": 0}
+    tracks_by_tag_fmt: dict[int, dict[str, list[int]]] = {}
+
+    for tag_id, filename, duration, size in rows:
+        if filename.endswith(".zip"):
+            continue
+        dot = filename.rfind(".")
+        if dot < 0:
+            continue
+        ext = filename[dot + 1 :].lower()
+        if ext not in size_by_fmt:
+            continue
+        size_by_fmt[ext] += int(size)
+        tracks_by_tag_fmt.setdefault(tag_id, {}).setdefault(ext, []).append(
+            int(duration)
+        )
+
+    if not tracks_by_tag_fmt:
+        return None
+
+    total_duration = 0
+    total_tracks = 0
+    for fmt_map in tracks_by_tag_fmt.values():
+        chosen = (
+            fmt_map.get("flac")
+            or fmt_map.get("wav")
+            or fmt_map.get("mp3")
+            or []
+        )
+        total_duration += sum(chosen)
+        total_tracks += len(chosen)
+
+    return {
+        "recording_count": len(tracks_by_tag_fmt),
+        "track_count": total_tracks,
+        "total_duration": total_duration,
+        "duration_label": format_duration(total_duration),
+        "formats": [
+            {
+                "fmt": fmt,
+                "label": label,
+                "size": size_by_fmt[fmt],
+                "size_label": format_filesize(size_by_fmt[fmt]),
+                "size_bytes_label": format_exact_bytes(size_by_fmt[fmt]),
+            }
+            for fmt, label in (("mp3", "MP3"), ("flac", "FLAC"), ("wav", "WAV"))
+        ],
+    }
+
+
 @bp.route("/recordings.html")
 @login_required
 def recordings() -> str:
@@ -675,9 +739,11 @@ def recordings() -> str:
         is_paying_subscriber = False
 
     catalog = _build_recording_catalog(session, visible_tags)
+    archive_stats = _build_archive_stats(session, all_recording_tags)
     return render_template(
         "member/recordings.html",
         catalog=catalog,
+        archive_stats=archive_stats,
         buyable_count=buyable_count,
         is_paying_subscriber=is_paying_subscriber,
         recording_price=current_app.config["RECORDING_PRICE"],

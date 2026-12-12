@@ -70,6 +70,45 @@
 </div>
 {% endif %}
 
+{% if archive_stats %}
+<div class="card mb-4 bg-light border">
+  <div class="card-body py-3">
+    <div class="d-flex flex-wrap justify-content-between align-items-baseline gap-2 mb-2">
+      <div class="fw-semibold text-primary-emphasis">
+        Gesamtbestand im Aufnahmen-Archiv
+      </div>
+      <div class="small text-muted">
+        {{ archive_stats.recording_count }}&nbsp;{{ "Aufnahme" if archive_stats.recording_count == 1 else "Aufnahmen" }}
+        · {{ archive_stats.track_count }}&nbsp;Titel
+      </div>
+    </div>
+    <div class="row g-2">
+      <div class="col-12 col-sm-6 col-lg-3">
+        <div class="p-2 px-3 bg-white border rounded h-100">
+          <div class="text-muted small">Gesamtspielzeit</div>
+          <div class="fw-bold text-nowrap">{{ archive_stats.duration_label }}</div>
+        </div>
+      </div>
+      {% for fmt_stat in archive_stats.formats %}
+      <div class="col-12 col-sm-6 col-lg-3">
+        <div class="p-2 px-3 bg-white border rounded h-100">
+          <div class="text-muted small">Summe {{ fmt_stat.label }}-Dateien</div>
+          <div class="fw-bold text-nowrap">
+            <span class="soc-size-toggle"
+                  role="button"
+                  tabindex="0"
+                  data-human="{{ fmt_stat.size_label }}"
+                  data-bytes="{{ fmt_stat.size_bytes_label }}"
+                  title="Klicken zum Umschalten zwischen kompakter Größe und exakten Bytes">{{ fmt_stat.size_label }}</span>
+          </div>
+        </div>
+      </div>
+      {% endfor %}
+    </div>
+  </div>
+</div>
+{% endif %}
+
 {% if catalog %}
   {% if not member.subscription_active %}
     <h2 class="mb-3">Deine Aufnahmen</h2>

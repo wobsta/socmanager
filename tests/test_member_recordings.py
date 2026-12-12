@@ -61,13 +61,41 @@ def test_member_recordings_purchase_downloads_metadata_and_live_sha256(
     clara: Member = soc_world["member"]
     set_auth_cookie(app, c, clara)
 
-    # 1. Non-subscriber starts with order buttons and 403 on unpurchased recordings
+    # 1. Non-subscriber starts with order buttons, sees full archive stats (excluding ZIPs!), and gets 403 on unpurchased recordings
     r_home = c.get("/member/recordings.html")
     assert r_home.status_code == 200
     home_html = r_home.get_data(as_text=True)
     assert "Einzelne Aufnahme kaufen (10&nbsp;€)" in home_html
     assert "Aufnahmen-Abo bestellen" in home_html
     assert home_html.count('class="btn btn-primary"') >= 2
+
+    # Verify archive-wide bragging stats are visible even without subscription / purchases,
+    # counting single-format track duration (2s + 2s + 1s = 0:05) and MP3/FLAC/WAV track sizes without ZIPs:
+    all_rfs = db_session.scalars(select(RecordingFile)).all()
+    expected_mp3_sum = sum(
+        rf.size for rf in all_rfs if rf.filename.endswith(".mp3")
+    )
+    expected_flac_sum = sum(
+        rf.size for rf in all_rfs if rf.filename.endswith(".flac")
+    )
+    expected_wav_sum = sum(
+        rf.size for rf in all_rfs if rf.filename.endswith(".wav")
+    )
+    assert expected_mp3_sum > 0
+    assert expected_flac_sum > 0
+    assert expected_wav_sum > 0
+    assert "Gesamtbestand im Aufnahmen-Archiv" in home_html
+    assert "2&nbsp;Aufnahmen" in home_html
+    assert "3&nbsp;Titel" in home_html
+    assert ">0:05<" in home_html
+    assert "Summe MP3-Dateien" in home_html
+    assert "Summe FLAC-Dateien" in home_html
+    assert "Summe WAV-Dateien" in home_html
+    from socmanager.helpers.recordings import format_exact_bytes
+
+    assert format_exact_bytes(expected_mp3_sum) in home_html
+    assert format_exact_bytes(expected_flac_sum) in home_html
+    assert format_exact_bytes(expected_wav_sum) in home_html
 
     assert c.get(f"/member/recording/{peri_slug}/index-mp3.html").status_code == 403
     assert c.get(f"/member/recording/{peri_slug}/01_nachtlied.mp3").status_code == 403
