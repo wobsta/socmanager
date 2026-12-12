@@ -15,6 +15,11 @@ class DefaultConfig:
     SUBSCRIPTION_INITIAL = 50
     SUBSCRIPTION_ANNUAL = 20
     RECORDING_PRICE = 10
+    RECORDING_PATH = BASE_DIR.parent / "cds"
+    HTPASSWD_BIN = "/usr/bin/htpasswd"
+    SUBSCRIPTION_PASSWDFILE = (
+        BASE_DIR.parent / "var" / "spool" / "socmanager" / "webdav-passwd"
+    )
     BANK_CLEANUP_RETENTION_DAYS = 14
     SEPA_CREDITOR_NAME = "Schwäbischer Oratorienchor e.V."
     SEPA_CREDITOR_IBAN = "DE14731500000030209605"

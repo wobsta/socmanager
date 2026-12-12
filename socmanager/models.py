@@ -4,6 +4,7 @@ import datetime
 from decimal import Decimal
 
 from sqlalchemy import (
+    BigInteger,
     Boolean,
     CheckConstraint,
     Column,
@@ -286,6 +287,12 @@ class Tag(Base):
     recordings: Mapped[list[Recording]] = relationship(
         "Recording", back_populates="tag"
     )
+    recording_files: Mapped[list[RecordingFile]] = relationship(
+        "RecordingFile",
+        back_populates="tag",
+        order_by="RecordingFile.filename",
+        cascade="all, delete-orphan",
+    )
     tickets: Mapped[list[Ticket]] = relationship("Ticket", back_populates="tag")
     solds: Mapped[list[Sold]] = relationship("Sold", back_populates="tag")
     coupons: Mapped[list[Coupon]] = relationship("Coupon", back_populates="tag")
@@ -484,6 +491,24 @@ class Recording(Base):
 
     member: Mapped[Member] = relationship("Member", back_populates="recordings")
     tag: Mapped[Tag] = relationship("Tag", back_populates="recordings")
+
+
+class RecordingFile(Base):
+    __tablename__ = "recording_file"
+    __table_args__ = (UniqueConstraint("tag_id", "filename"),)
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    tag_id: Mapped[int] = mapped_column(
+        Integer, ForeignKey("tag.id"), nullable=False
+    )
+    filename: Mapped[str] = mapped_column(Unicode, nullable=False)
+    timestamp: Mapped[datetime.datetime] = mapped_column(DateTime, nullable=False)
+    duration: Mapped[int] = mapped_column(Integer, nullable=False)
+    size: Mapped[int] = mapped_column(BigInteger, nullable=False)
+    sha256: Mapped[str] = mapped_column(String(64), nullable=False)
+    checksum_ok: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
+
+    tag: Mapped[Tag] = relationship("Tag", back_populates="recording_files")
 
 
 class Sold(Base):

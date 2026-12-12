@@ -40,9 +40,11 @@ def create_app(test_config: dict | None = None) -> Flask:
     csrf.init_app(app)
 
     from . import db, seed
+    from .helpers import recordings as recordings_helper
 
     db.init_app(app)
     seed.init_app(app)
+    recordings_helper.init_app(app)
 
     def contact_email(address: str | None = None) -> Markup:
         raw = address or app.config["FROM_EMAIL"]
