@@ -1,0 +1,89 @@
+{% extends "base.html" %}
+
+{% block title %}Verwaltung: {{ heading }} – Schwäbischer Oratorienchor{% endblock %}
+
+{% block content %}
+<div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-3">
+  <div>
+    <h1 class="mb-0">{{ heading }}</h1>
+    {% if subtitle %}
+      <div class="small text-muted font-monospace mt-1">{{ subtitle }}</div>
+    {% endif %}
+  </div>
+  <span id="scan-status-badge" class="badge text-bg-warning">Scan läuft …</span>
+</div>
+
+<div class="card mb-3">
+  <div class="card-header fw-semibold small">Fortschritt &amp; Prüfprotokoll</div>
+  <div class="card-body">
+    <form id="scan-trigger-form" action="{{ post_url }}" method="post" target="progress_frame">
+      {{ form.hidden_tag() }}
+      <noscript>
+        <div class="mb-2">
+          {{ form.submit(class="btn btn-sm btn-primary") }}
+        </div>
+      </noscript>
+    </form>
+    <iframe id="progress_frame"
+            name="progress_frame"
+            title="Scan-Fortschritt"
+            class="w-100 border rounded bg-light"
+            style="height: 320px;"></iframe>
+  </div>
+</div>
+
+<div class="d-flex gap-2">
+  <a id="scan-back-btn"
+     href="{{ url_for('admin.tags_list') }}"
+     class="btn btn-outline-secondary">
+    ← Zurück zur Tag-Übersicht
+  </a>
+</div>
+
+<script>
+document.addEventListener("DOMContentLoaded", function () {
+  var form = document.getElementById("scan-trigger-form");
+  var frame = document.getElementById("progress_frame");
+  var badge = document.getElementById("scan-status-badge");
+  var backBtn = document.getElementById("scan-back-btn");
+  if (!form || !frame) {
+    return;
+  }
+
+  var started = false;
+  var scrollTimer = window.setInterval(function () {
+    try {
+      var doc = frame.contentDocument || (frame.contentWindow && frame.contentWindow.document);
+      if (doc && doc.scrollingElement) {
+        doc.scrollingElement.scrollTop = doc.scrollingElement.scrollHeight;
+      }
+    } catch (e) {
+      /* same-origin frame; ignore transient access errors before initial load */
+    }
+  }, 200);
+
+  frame.addEventListener("load", function () {
+    if (!started) {
+      return;
+    }
+    window.clearInterval(scrollTimer);
+    try {
+      var doc = frame.contentDocument || (frame.contentWindow && frame.contentWindow.document);
+      if (doc && doc.scrollingElement) {
+        doc.scrollingElement.scrollTop = doc.scrollingElement.scrollHeight;
+      }
+    } catch (e) {}
+    if (badge) {
+      badge.className = "badge text-bg-success";
+      badge.textContent = "Abgeschlossen";
+    }
+    if (backBtn) {
+      backBtn.className = "btn btn-primary";
+    }
+  });
+
+  started = true;
+  form.submit();
+});
+</script>
+{% endblock %}

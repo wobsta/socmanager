@@ -4,11 +4,14 @@ from dataclasses import dataclass
 import datetime
 from email.message import EmailMessage
 from email.utils import formatdate
+import os
+from pathlib import Path
 import smtplib
 
 from flask import (
     Blueprint,
     Response,
+    abort,
     current_app,
     flash,
     redirect,
@@ -16,25 +19,41 @@ from flask import (
     request,
     url_for,
 )
-from sqlalchemy import desc, or_, select
+from sqlalchemy import case, delete, desc, func, or_, select
 from sqlalchemy.orm import Session, selectinload
 
 from ..auth import admin_required
-from ..db import get_db
+from ..db import get_db, get_engine
 from ..forms import (
+    AdminRecordingScanForm,
+    AdminTagDeleteForm,
+    AdminTagForm,
     CleanupBankDataForm,
     GenerateRenewalsForm,
     MarkPaidForm,
     SendPrenotifyForm,
     SepaExportForm,
 )
+from ..helpers.recordings import is_safe_path_component, scan_tag_recording
 from ..helpers.sepa import (
     SepaCreditor,
     SepaDirectDebitTx,
     build_pain008_xml,
     default_collection_date,
 )
-from ..models import Member, Recording, Subscription
+from ..models import (
+    Coupon,
+    Instance,
+    Member,
+    Photo,
+    Recording,
+    RecordingFile,
+    Sold,
+    Subscription,
+    Tag,
+    Ticket,
+    member_tag_table,
+)
 
 bp = Blueprint("admin", __name__, url_prefix="/member/admin")
 
@@ -699,14 +718,547 @@ def members_placeholder() -> str:
     )
 
 
+def _get_admin_instance_or_404(session: Session) -> Instance:
+    inst = session.scalar(
+        select(Instance).where(
+            Instance.name == current_app.config["INSTANCE_NAME"]
+        )
+    )
+    if inst is None:
+        abort(404)
+    return inst
+
+
+def _get_admin_tag_or_404(session: Session, tag_id: int) -> Tag:
+    tag = session.scalar(
+        select(Tag)
+        .join(Instance, Tag.instance_id == Instance.id)
+        .where(
+            Instance.name == current_app.config["INSTANCE_NAME"],
+            Tag.id == tag_id,
+        )
+    )
+    if tag is None:
+        abort(404)
+    return tag
+
+
+def _list_directory_suggestions() -> tuple[list[str], list[str]]:
+    photo_root = Path(current_app.config["PHOTO_PATH"])
+    try:
+        photopaths = [
+            str((photo_root / d).resolve())
+            for d in sorted(os.listdir(photo_root))
+            if not d.startswith(".") and (photo_root / d).is_dir()
+        ]
+    except OSError:
+        photopaths = []
+
+    rec_root = Path(current_app.config["RECORDING_PATH"])
+    rec_names: set[str] = set()
+    for sub in ("flac", "mp3"):
+        sub_dir = rec_root / sub
+        try:
+            for d in os.listdir(sub_dir):
+                if not d.startswith(".") and (sub_dir / d).is_dir():
+                    rec_names.add(d)
+        except OSError:
+            pass
+    return photopaths, sorted(rec_names)
+
+
+def _clean_optional(raw: str | None) -> str | None:
+    cleaned = (raw or "").strip()
+    return cleaned if cleaned else None
+
+
 @bp.route("/tags.html")
 @admin_required
-def tags_placeholder() -> str:
-    return render_template(
-        "admin/placeholder.html",
-        page_title="Tags & Projekte",
-        heading="Tag- und Projektverwaltung",
+def tags_list() -> str:
+    session = get_db()
+    tags = session.scalars(
+        select(Tag)
+        .join(Instance, Tag.instance_id == Instance.id)
+        .where(Instance.name == current_app.config["INSTANCE_NAME"])
+        .order_by(desc(Tag.id))
+    ).all()
+
+    member_counts = dict(
+        session.execute(
+            select(
+                member_tag_table.c.tag_id,
+                func.count(member_tag_table.c.member_id),
+            ).group_by(member_tag_table.c.tag_id)
+        ).all()
     )
+    photo_counts = dict(
+        session.execute(
+            select(Photo.tag_id, func.count(Photo.id)).group_by(Photo.tag_id)
+        ).all()
+    )
+    ticket_counts = dict(
+        session.execute(
+            select(Ticket.tag_id, func.count(Ticket.id))
+            .where(or_(Ticket.sold_id.is_not(None), Ticket.wheelchair != "only"))
+            .group_by(Ticket.tag_id)
+        ).all()
+    )
+    rec_stats = {
+        row.tag_id: (int(row.total or 0), int(row.bad or 0))
+        for row in session.execute(
+            select(
+                RecordingFile.tag_id,
+                func.count(RecordingFile.id).label("total"),
+                func.sum(
+                    case((RecordingFile.checksum_ok.is_(False), 1), else_=0)
+                ).label("bad"),
+            ).group_by(RecordingFile.tag_id)
+        ).all()
+    }
+
+    rows = []
+    pending_scan_count = 0
+    bad_checksum_tags = 0
+    total_recording_tags = 0
+    for t in tags:
+        has_rec = bool((t.recording or "").strip())
+        rec_total, rec_bad = rec_stats.get(t.id, (0, 0))
+        if has_rec:
+            total_recording_tags += 1
+            if rec_total == 0 or rec_bad > 0:
+                pending_scan_count += 1
+            if rec_bad > 0:
+                bad_checksum_tags += 1
+        rows.append(
+            {
+                "tag": t,
+                "member_count": int(member_counts.get(t.id, 0)),
+                "photo_count": int(photo_counts.get(t.id, 0)),
+                "ticket_count": int(ticket_counts.get(t.id, 0)),
+                "has_recording": has_rec,
+                "rec_file_count": rec_total,
+                "rec_bad_count": rec_bad,
+            }
+        )
+
+    return render_template(
+        "admin/tags.html",
+        rows=rows,
+        pending_scan_count=pending_scan_count,
+        bad_checksum_tags=bad_checksum_tags,
+        total_recording_tags=total_recording_tags,
+    )
+
+
+@bp.route("/tag/new.html", methods=["GET", "POST"])
+@admin_required
+def tag_new():
+    session = get_db()
+    inst = _get_admin_instance_or_404(session)
+    photopaths, rec_suggestions = _list_directory_suggestions()
+
+    if request.method == "GET":
+        form = AdminTagForm(visible=True, rescan_recording=True)
+    else:
+        form = AdminTagForm()
+
+    if form.validate_on_submit():
+        desired_name = (form.name.data or "").strip()
+        rec_slug = _clean_optional(form.recording.data)
+        ok = True
+
+        existing = session.scalar(select(Tag).where(Tag.name == desired_name))
+        if existing is not None:
+            form.name.errors.append("Ein Tag mit diesem Namen existiert bereits.")
+            ok = False
+
+        if rec_slug is not None and not is_safe_path_component(rec_slug):
+            form.recording.errors.append(
+                "Ungültiger Verzeichnisname für Aufnahme."
+            )
+            ok = False
+
+        if ok:
+            new_tag = Tag(
+                name=desired_name,
+                description=_clean_optional(form.description.data),
+                visible=bool(form.visible.data),
+                photopath=_clean_optional(form.photopath.data),
+                photographer=_clean_optional(form.photographer.data),
+                ticket_title=_clean_optional(form.ticket_title.data),
+                ticket_description=_clean_optional(form.ticket_description.data),
+                ticketmap_latexname=_clean_optional(
+                    form.ticketmap_latexname.data
+                ),
+                recording=rec_slug,
+                instance_id=inst.id,
+                instance_order="",
+            )
+            inst.append_tag(new_tag)
+            session.commit()
+
+            if rec_slug:
+                return redirect(
+                    url_for("admin.tag_scan_page", tag_id=new_tag.id)
+                )
+            flash(f"Tag „{new_tag.name}“ wurde angelegt.", "success")
+            return redirect(url_for("admin.tags_list"))
+
+    return render_template(
+        "admin/tag_form.html",
+        form=form,
+        tag=None,
+        is_new=True,
+        rec_file_count=0,
+        rec_bad_count=0,
+        photopaths=photopaths,
+        rec_suggestions=rec_suggestions,
+    )
+
+
+@bp.route("/tag/<int:tag_id>/edit.html", methods=["GET", "POST"])
+@admin_required
+def tag_edit(tag_id: int):
+    session = get_db()
+    tag = _get_admin_tag_or_404(session, tag_id)
+    photopaths, rec_suggestions = _list_directory_suggestions()
+
+    stat_row = session.execute(
+        select(
+            func.count(RecordingFile.id).label("total"),
+            func.sum(
+                case((RecordingFile.checksum_ok.is_(False), 1), else_=0)
+            ).label("bad"),
+        ).where(RecordingFile.tag_id == tag.id)
+    ).one()
+    rec_file_count = int(stat_row.total or 0)
+    rec_bad_count = int(stat_row.bad or 0)
+
+    if request.method == "GET":
+        needs_auto_scan = bool(tag.recording) and (
+            rec_file_count == 0 or rec_bad_count > 0
+        )
+        form = AdminTagForm(
+            name=tag.name,
+            description=tag.description or "",
+            visible=bool(tag.visible),
+            photopath=tag.photopath or "",
+            photographer=tag.photographer or "",
+            ticket_title=tag.ticket_title or "",
+            ticket_description=tag.ticket_description or "",
+            ticketmap_latexname=tag.ticketmap_latexname or "",
+            recording=tag.recording or "",
+            rescan_recording=needs_auto_scan,
+        )
+    else:
+        form = AdminTagForm()
+        if tag.is_system_tag:
+            form.name.data = tag.name
+
+    if form.validate_on_submit():
+        desired_name = tag.name if tag.is_system_tag else (form.name.data or "").strip()
+        rec_slug = _clean_optional(form.recording.data)
+        ok = True
+
+        existing = session.scalar(
+            select(Tag).where(Tag.name == desired_name, Tag.id != tag.id)
+        )
+        if existing is not None:
+            form.name.errors.append("Ein anderer Tag verwendet diesen Namen bereits.")
+            ok = False
+
+        if rec_slug is not None and not is_safe_path_component(rec_slug):
+            form.recording.errors.append(
+                "Ungültiger Verzeichnisname für Aufnahme."
+            )
+            ok = False
+
+        if ok:
+            old_recording = tag.recording
+            if not tag.is_system_tag:
+                tag.name = desired_name
+            tag.description = _clean_optional(form.description.data)
+            tag.visible = bool(form.visible.data)
+            tag.photopath = _clean_optional(form.photopath.data)
+            tag.photographer = _clean_optional(form.photographer.data)
+            tag.ticket_title = _clean_optional(form.ticket_title.data)
+            tag.ticket_description = _clean_optional(
+                form.ticket_description.data
+            )
+            tag.ticketmap_latexname = _clean_optional(
+                form.ticketmap_latexname.data
+            )
+            tag.recording = rec_slug
+
+            if not rec_slug and rec_file_count > 0:
+                session.execute(
+                    delete(RecordingFile).where(RecordingFile.tag_id == tag.id)
+                )
+
+            session.commit()
+
+            should_scan = bool(rec_slug) and (
+                bool(form.rescan_recording.data)
+                or rec_slug != old_recording
+                or rec_file_count == 0
+                or rec_bad_count > 0
+            )
+            if should_scan:
+                return redirect(url_for("admin.tag_scan_page", tag_id=tag.id))
+
+            flash(f"Tag „{tag.name}“ wurde gespeichert.", "success")
+            return redirect(url_for("admin.tags_list"))
+
+    return render_template(
+        "admin/tag_form.html",
+        form=form,
+        tag=tag,
+        is_new=False,
+        rec_file_count=rec_file_count,
+        rec_bad_count=rec_bad_count,
+        photopaths=photopaths,
+        rec_suggestions=rec_suggestions,
+    )
+
+
+@bp.route("/tag/<int:tag_id>/delete.html", methods=["GET", "POST"])
+@admin_required
+def tag_delete(tag_id: int):
+    session = get_db()
+    tag = _get_admin_tag_or_404(session, tag_id)
+    if tag.is_system_tag:
+        flash(f"System-Tag „{tag.name}“ darf nicht gelöscht werden.", "danger")
+        return redirect(url_for("admin.tags_list"))
+
+    inst = _get_admin_instance_or_404(session)
+    blockers: list[str] = []
+    if inst.onsale_id == tag.id:
+        blockers.append("Aktiver Kartenverkauf (onsale)")
+
+    rec_purchases = (
+        session.scalar(
+            select(func.count(Recording.id)).where(Recording.tag_id == tag.id)
+        )
+        or 0
+    )
+    if rec_purchases:
+        blockers.append(f"{rec_purchases} gekaufte Einzelaufnahme(n)")
+
+    photo_cnt = (
+        session.scalar(select(func.count(Photo.id)).where(Photo.tag_id == tag.id))
+        or 0
+    )
+    if photo_cnt:
+        blockers.append(f"{photo_cnt} Foto(s)")
+
+    ticket_cnt = (
+        session.scalar(
+            select(func.count(Ticket.id)).where(Ticket.tag_id == tag.id)
+        )
+        or 0
+    )
+    sold_cnt = (
+        session.scalar(select(func.count(Sold.id)).where(Sold.tag_id == tag.id))
+        or 0
+    )
+    coupon_cnt = (
+        session.scalar(
+            select(func.count(Coupon.id)).where(Coupon.tag_id == tag.id)
+        )
+        or 0
+    )
+    if ticket_cnt or sold_cnt or coupon_cnt:
+        blockers.append("Karten / Bestellungen / Gutscheine")
+
+    member_cnt = (
+        session.scalar(
+            select(func.count(member_tag_table.c.member_id)).where(
+                member_tag_table.c.tag_id == tag.id
+            )
+        )
+        or 0
+    )
+
+    form = AdminTagDeleteForm()
+    if form.validate_on_submit():
+        if blockers:
+            flash(
+                "Tag kann nicht gelöscht werden, solange abhängige Daten existieren.",
+                "danger",
+            )
+            return redirect(url_for("admin.tag_delete", tag_id=tag.id))
+        deleted_name = tag.name
+        session.delete(tag)
+        session.commit()
+        flash(f"Tag „{deleted_name}“ wurde gelöscht.", "success")
+        return redirect(url_for("admin.tags_list"))
+
+    return render_template(
+        "admin/tag_delete.html",
+        form=form,
+        tag=tag,
+        member_cnt=member_cnt,
+        blockers=blockers,
+    )
+
+
+@bp.route("/tag/<int:tag_id>/scan.html")
+@admin_required
+def tag_scan_page(tag_id: int) -> str:
+    session = get_db()
+    tag = _get_admin_tag_or_404(session, tag_id)
+    form = AdminRecordingScanForm()
+    return render_template(
+        "admin/tag_scan.html",
+        form=form,
+        heading=f"Aufnahme-Metadaten einlesen: {tag.name}",
+        subtitle=tag.recording or "",
+        post_url=url_for("admin.tag_scan_recording_stream", tag_id=tag.id),
+    )
+
+
+@bp.route("/tags/scan.html")
+@admin_required
+def tags_bulk_scan_page() -> str:
+    scan_all = "1" if request.args.get("all") == "1" else "0"
+    form = AdminRecordingScanForm(scan_all=scan_all)
+    return render_template(
+        "admin/tag_scan.html",
+        form=form,
+        heading=(
+            "Alle Aufnahmen-Metadaten neu prüfen"
+            if scan_all == "1"
+            else "Fehlende & fehlerhafte Aufnahmen-Metadaten einlesen"
+        ),
+        subtitle="",
+        post_url=url_for("admin.tags_bulk_scan_stream"),
+    )
+
+
+def _streaming_text_response(lines_iter) -> Response:
+    return Response(
+        lines_iter,
+        mimetype="text/plain; charset=utf-8",
+        headers={
+            "X-Accel-Buffering": "no",
+            "Cache-Control": "no-cache, no-store, must-revalidate",
+        },
+    )
+
+
+@bp.route("/tag/<int:tag_id>/scan-recording.txt", methods=["POST"])
+@admin_required
+def tag_scan_recording_stream(tag_id: int) -> Response:
+    form = AdminRecordingScanForm()
+    if not form.validate_on_submit():
+        abort(400)
+
+    app_obj = current_app._get_current_object()  # type: ignore[attr-defined]
+    get_engine(app_obj)
+    factory = app_obj.extensions["sqlalchemy_session_factory"]
+    recording_root = Path(app_obj.config["RECORDING_PATH"])
+    instance_name = str(app_obj.config["INSTANCE_NAME"])
+
+    def _generate():
+        with factory() as stream_session:
+            tag = stream_session.scalar(
+                select(Tag)
+                .join(Instance, Tag.instance_id == Instance.id)
+                .where(Instance.name == instance_name, Tag.id == tag_id)
+            )
+            if tag is None:
+                yield "Fehler: Tag nicht gefunden.\n"
+                return
+            slug = (tag.recording or "").strip()
+            if not slug:
+                yield f"[{tag.name}] Kein Aufnahme-Verzeichnis eingetragen.\n"
+                return
+            has_flac = (recording_root / "flac" / slug).is_dir()
+            has_mp3 = (recording_root / "mp3" / slug).is_dir()
+            if not has_flac and not has_mp3:
+                yield (
+                    f"[{tag.name}] Verzeichnis {slug!r} wurde unter "
+                    f"{recording_root} (flac/ bzw. mp3/) nicht gefunden.\n"
+                )
+                return
+            for line in scan_tag_recording(stream_session, tag, recording_root):
+                yield line
+            stream_session.commit()
+            yield "Scan abgeschlossen.\n"
+
+    return _streaming_text_response(_generate())
+
+
+@bp.route("/tags/scan-recordings.txt", methods=["POST"])
+@admin_required
+def tags_bulk_scan_stream() -> Response:
+    form = AdminRecordingScanForm()
+    if not form.validate_on_submit():
+        abort(400)
+
+    scan_all = (form.scan_all.data or "") == "1"
+    app_obj = current_app._get_current_object()  # type: ignore[attr-defined]
+    get_engine(app_obj)
+    factory = app_obj.extensions["sqlalchemy_session_factory"]
+    recording_root = Path(app_obj.config["RECORDING_PATH"])
+    instance_name = str(app_obj.config["INSTANCE_NAME"])
+
+    def _generate():
+        with factory() as stream_session:
+            tags = stream_session.scalars(
+                select(Tag)
+                .join(Instance, Tag.instance_id == Instance.id)
+                .where(
+                    Instance.name == instance_name,
+                    Tag.recording.is_not(None),
+                    Tag.recording != "",
+                )
+                .order_by(Tag.id)
+            ).all()
+
+            rec_stats = {
+                row.tag_id: (int(row.total or 0), int(row.bad or 0))
+                for row in stream_session.execute(
+                    select(
+                        RecordingFile.tag_id,
+                        func.count(RecordingFile.id).label("total"),
+                        func.sum(
+                            case(
+                                (RecordingFile.checksum_ok.is_(False), 1),
+                                else_=0,
+                            )
+                        ).label("bad"),
+                    ).group_by(RecordingFile.tag_id)
+                ).all()
+            }
+
+            targets = [
+                t
+                for t in tags
+                if scan_all
+                or rec_stats.get(t.id, (0, 0))[0] == 0
+                or rec_stats.get(t.id, (0, 0))[1] > 0
+            ]
+            if not targets:
+                yield "Alle Aufnahmen sind bereits vollständig eingelesen und geprüft.\n"
+                return
+
+            yield f"Starte Scan für {len(targets)} Tag(s) unter {recording_root} …\n\n"
+            scanned_any = 0
+            for t in targets:
+                slug = (t.recording or "").strip()
+                has_flac = (recording_root / "flac" / slug).is_dir()
+                has_mp3 = (recording_root / "mp3" / slug).is_dir()
+                if not has_flac and not has_mp3:
+                    yield f"[{t.name}] Übersprungen ({slug} nicht auf dem Dateisystem vorhanden).\n"
+                    continue
+                for line in scan_tag_recording(stream_session, t, recording_root):
+                    yield line
+                stream_session.commit()
+                scanned_any += 1
+            yield f"\nGesamt-Scan abgeschlossen ({scanned_any} Aufnahme(n) aktualisiert).\n"
+
+    return _streaming_text_response(_generate())
 
 
 @bp.route("/tickets.html")

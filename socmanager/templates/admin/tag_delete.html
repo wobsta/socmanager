@@ -1,0 +1,65 @@
+{% extends "base.html" %}
+
+{% block title %}Verwaltung: Tag „{{ tag.name }}“ löschen – Schwäbischer Oratorienchor{% endblock %}
+
+{% block content %}
+<div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-3">
+  <h1 class="mb-0">Tag löschen: <code>{{ tag.name }}</code></h1>
+  <a href="{{ url_for('admin.tags_list') }}" class="btn btn-sm btn-outline-secondary">
+    ← Zurück zur Tag-Übersicht
+  </a>
+</div>
+
+{% for category, message in get_flashed_messages(with_categories=true) %}
+  <div class="alert alert-{{ category }} alert-dismissible fade show" role="alert">
+    {{ message }}
+    <button type="button" class="btn-close" data-bs-dismiss="alert" aria-label="Schließen"></button>
+  </div>
+{% endfor %}
+
+<div class="card border-danger">
+  <div class="card-header bg-danger text-white fw-semibold">
+    Löschbestätigung für Tag „{{ tag.name }}“
+  </div>
+  <div class="card-body">
+    <dl class="row small mb-3">
+      <dt class="col-sm-3">Name</dt>
+      <dd class="col-sm-9"><code>{{ tag.name }}</code></dd>
+      <dt class="col-sm-3">Beschreibung</dt>
+      <dd class="col-sm-9">{{ tag.description or "—" }}</dd>
+      <dt class="col-sm-3">Zugeordnete Mitglieder</dt>
+      <dd class="col-sm-9">{{ member_cnt }}</dd>
+    </dl>
+
+    {% if blockers %}
+      <div class="alert alert-warning mb-3" role="alert">
+        <div class="fw-semibold mb-1">
+          Dieser Tag kann nicht gelöscht werden, da noch abhängige Daten verknüpft sind:
+        </div>
+        <ul class="mb-0">
+          {% for b in blockers %}
+            <li>{{ b }}</li>
+          {% endfor %}
+        </ul>
+      </div>
+      <a href="{{ url_for('admin.tags_list') }}" class="btn btn-secondary">
+        Zurück zur Tag-Übersicht
+      </a>
+    {% else %}
+      {% if member_cnt > 0 %}
+        <div class="alert alert-warning small" role="alert">
+          Hinweis: Dieser Tag ist aktuell <strong>{{ member_cnt }} Mitglied(ern)</strong> zugeordnet. Beim Löschen werden diese Tag-Zuordnungen entfernt.
+        </div>
+      {% endif %}
+      <p class="mb-3">
+        Soll der Tag <code>{{ tag.name }}</code> wirklich unwiderruflich gelöscht werden?
+      </p>
+      <form method="post" class="d-flex gap-2">
+        {{ form.hidden_tag() }}
+        {{ form.submit(class="btn btn-danger") }}
+        <a href="{{ url_for('admin.tags_list') }}" class="btn btn-outline-secondary">Abbrechen</a>
+      </form>
+    {% endif %}
+  </div>
+</div>
+{% endblock %}

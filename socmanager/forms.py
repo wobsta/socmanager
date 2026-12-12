@@ -378,3 +378,73 @@ class SingleRecordingOrderForm(SepaBankDetailsForm):
         validators=[DataRequired(message="Bitte eine Aufnahme auswählen.")],
     )
     submit = SubmitField("Einzelne Aufnahme kaufen")
+
+
+TAG_NAME_PATTERN = re.compile(r"^[A-Za-z0-9ÄÖÜäöüß_\-]+$")
+
+
+class AdminTagForm(FlaskForm):
+    name = StringField(
+        "Name (Kurzbezeichnung / Anker)",
+        filters=[strip_whitespace],
+        validators=[
+            DataRequired(message="Bitte einen Tag-Namen angeben."),
+            Length(max=100),
+        ],
+    )
+    description = StringField(
+        "Beschreibung",
+        filters=[strip_whitespace],
+        validators=[Optional(), Length(max=300)],
+    )
+    visible = BooleanField("Für Mitglieder unter „Meine Tags“ sichtbar")
+    photopath = StringField(
+        "Foto-Verzeichnis",
+        filters=[strip_whitespace],
+        validators=[Optional(), Length(max=300)],
+    )
+    photographer = StringField(
+        "Fotograf",
+        filters=[strip_whitespace],
+        validators=[Optional(), Length(max=200)],
+    )
+    ticket_title = StringField(
+        "Karten-Titel",
+        filters=[strip_whitespace],
+        validators=[Optional(), Length(max=300)],
+    )
+    ticket_description = StringField(
+        "Karten-Beschreibung",
+        filters=[strip_whitespace],
+        validators=[Optional(), Length(max=500)],
+    )
+    ticketmap_latexname = StringField(
+        "Karten-Saalplan",
+        filters=[strip_whitespace],
+        validators=[Optional(), Length(max=100)],
+    )
+    recording = StringField(
+        "Aufnahme-Verzeichnis (unter cds/flac/ bzw. cds/mp3/)",
+        filters=[strip_whitespace],
+        validators=[Optional(), Length(max=200)],
+    )
+    rescan_recording = BooleanField(
+        "Aufnahme-Metadaten (Dauer, Bytegröße & SHA-256) jetzt neu einlesen"
+    )
+    submit = SubmitField("Speichern")
+
+    def validate_name(self, field: StringField) -> None:
+        raw = (field.data or "").strip()
+        if raw and not TAG_NAME_PATTERN.match(raw):
+            raise ValidationError(
+                "Tag-Name darf keine Leerzeichen oder Sonderzeichen enthalten."
+            )
+
+
+class AdminTagDeleteForm(FlaskForm):
+    submit = SubmitField("Tag endgültig löschen")
+
+
+class AdminRecordingScanForm(FlaskForm):
+    scan_all = HiddenField(validators=[Optional(), AnyOf(["", "0", "1"])])
+    submit = SubmitField("Aufnahmen-Scan starten")

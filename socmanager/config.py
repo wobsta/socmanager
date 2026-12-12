@@ -15,6 +15,7 @@ class DefaultConfig:
     SUBSCRIPTION_INITIAL = 50
     SUBSCRIPTION_ANNUAL = 20
     RECORDING_PRICE = 10
+    PHOTO_PATH = BASE_DIR.parent / "photos"
     RECORDING_PATH = BASE_DIR.parent / "cds"
     HTPASSWD_BIN = "/usr/bin/htpasswd"
     SUBSCRIPTION_PASSWDFILE = (

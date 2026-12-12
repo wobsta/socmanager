@@ -1,0 +1,209 @@
+{% extends "base.html" %}
+
+{% block title %}
+  {% if is_new %}Verwaltung: Neuen Tag anlegen{% else %}Verwaltung: Tag „{{ tag.name }}“ bearbeiten{% endif %} – Schwäbischer Oratorienchor
+{% endblock %}
+
+{% block content %}
+<div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-3">
+  <h1 class="mb-0">
+    {% if is_new %}
+      Neuen Tag anlegen
+    {% else %}
+      Tag bearbeiten: <code>{{ tag.name }}</code>
+      {% if tag.is_system_tag %}
+        <span class="badge text-bg-secondary fs-6 align-middle ms-1">System-Tag</span>
+      {% endif %}
+    {% endif %}
+  </h1>
+  <a href="{{ url_for('admin.tags_list') }}" class="btn btn-sm btn-outline-secondary">
+    ← Zurück zur Tag-Übersicht
+  </a>
+</div>
+
+{% for category, message in get_flashed_messages(with_categories=true) %}
+  <div class="alert alert-{{ category }} alert-dismissible fade show" role="alert">
+    {{ message }}
+    <button type="button" class="btn-close" data-bs-dismiss="alert" aria-label="Schließen"></button>
+  </div>
+{% endfor %}
+
+<form method="post" novalidate>
+  {{ form.hidden_tag() }}
+
+  <div class="card mb-4">
+    <div class="card-header fw-semibold">Grunddaten</div>
+    <div class="card-body">
+      <div class="row g-3">
+        <div class="col-md-4">
+          <label for="{{ form.name.id }}" class="form-label fw-semibold">
+            {{ form.name.label.text }}
+          </label>
+          {% if tag and tag.is_system_tag %}
+            {{ form.name(class="form-control bg-light", readonly=true) }}
+            <div class="form-text">System-Tag – der Name ist fest verankert und kann nicht geändert werden.</div>
+          {% else %}
+            {{ form.name(class="form-control" + (" is-invalid" if form.name.errors else "")) }}
+            {% for err in form.name.errors %}
+              <div class="invalid-feedback">{{ err }}</div>
+            {% endfor %}
+            <div class="form-text">Nur Buchstaben, Ziffern, Bindestrich oder Unterstrich (z.&nbsp;B. <code>missasolemnis2</code>).</div>
+          {% endif %}
+        </div>
+
+        <div class="col-md-8">
+          <label for="{{ form.description.id }}" class="form-label fw-semibold">
+            {{ form.description.label.text }}
+          </label>
+          {{ form.description(class="form-control" + (" is-invalid" if form.description.errors else "")) }}
+          {% for err in form.description.errors %}
+            <div class="invalid-feedback">{{ err }}</div>
+          {% endfor %}
+        </div>
+
+        <div class="col-12">
+          <div class="form-check form-switch soc-privacy-switch">
+            {{ form.visible(class="form-check-input") }}
+            <label class="form-check-label" for="{{ form.visible.id }}">
+              {{ form.visible.label.text }}
+            </label>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <div class="card mb-4">
+    <div class="card-header fw-semibold d-flex flex-wrap justify-content-between align-items-center gap-2">
+      <span>Konzertaufnahme &amp; Datei-Metadaten</span>
+      {% if not is_new and tag.recording %}
+        {% if rec_bad_count > 0 %}
+          <span class="badge text-bg-danger">{{ rec_bad_count }} Prüfsumme(n) fehlerhaft!</span>
+        {% elif rec_file_count == 0 %}
+          <span class="badge text-bg-warning">Noch keine Metadaten eingelesen</span>
+        {% else %}
+          <span class="badge text-bg-success">{{ rec_file_count }} Dateien geprüft ✓</span>
+        {% endif %}
+      {% endif %}
+    </div>
+    <div class="card-body">
+      <div class="mb-3">
+        <label for="{{ form.recording.id }}" class="form-label fw-semibold">
+          {{ form.recording.label.text }}
+        </label>
+        {{ form.recording(
+            class="form-control font-monospace" + (" is-invalid" if form.recording.errors else ""),
+            list="recording-suggestions",
+            placeholder="z. B. 20261120_schumann_nachtlied_peri"
+        ) }}
+        {% for err in form.recording.errors %}
+          <div class="invalid-feedback">{{ err }}</div>
+        {% endfor %}
+        {% if rec_suggestions %}
+          <datalist id="recording-suggestions">
+            {% for sug in rec_suggestions %}
+              <option value="{{ sug }}"></option>
+            {% endfor %}
+          </datalist>
+        {% endif %}
+        <div class="form-text">
+          Ordnername unter <code>cds/flac/</code> und <code>cds/mp3/</code>. Leer lassen, wenn zu diesem Tag keine Aufnahme gehört.
+        </div>
+      </div>
+
+      <div class="form-check form-switch soc-privacy-switch">
+        {{ form.rescan_recording(class="form-check-input") }}
+        <label class="form-check-label" for="{{ form.rescan_recording.id }}">
+          {{ form.rescan_recording.label.text }}
+        </label>
+      </div>
+      <div class="form-text">
+        Berechnet Erstellungszeitpunkt, sekundengenaue Laufzeiten, exakte Bytegrößen und SHA-256-Prüfsummen für alle MP3-, FLAC-, on-the-fly-WAV- und ZIP-Dateien.
+      </div>
+    </div>
+  </div>
+
+  <div class="card mb-4">
+    <div class="card-header fw-semibold">Fotoalbum (optional)</div>
+    <div class="card-body">
+      <div class="row g-3">
+        <div class="col-md-8">
+          <label for="{{ form.photopath.id }}" class="form-label fw-semibold">
+            {{ form.photopath.label.text }}
+          </label>
+          {{ form.photopath(
+              class="form-control font-monospace" + (" is-invalid" if form.photopath.errors else ""),
+              list="photopath-suggestions"
+          ) }}
+          {% for err in form.photopath.errors %}
+            <div class="invalid-feedback">{{ err }}</div>
+          {% endfor %}
+          {% if photopaths %}
+            <datalist id="photopath-suggestions">
+              {% for p in photopaths %}
+                <option value="{{ p }}"></option>
+              {% endfor %}
+            </datalist>
+          {% endif %}
+        </div>
+        <div class="col-md-4">
+          <label for="{{ form.photographer.id }}" class="form-label fw-semibold">
+            {{ form.photographer.label.text }}
+          </label>
+          {{ form.photographer(class="form-control" + (" is-invalid" if form.photographer.errors else "")) }}
+          {% for err in form.photographer.errors %}
+            <div class="invalid-feedback">{{ err }}</div>
+          {% endfor %}
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <div class="card mb-4">
+    <div class="card-header fw-semibold">Kartenverkauf (optional)</div>
+    <div class="card-body">
+      <div class="row g-3">
+        <div class="col-md-8">
+          <label for="{{ form.ticket_title.id }}" class="form-label fw-semibold">
+            {{ form.ticket_title.label.text }}
+          </label>
+          {{ form.ticket_title(class="form-control" + (" is-invalid" if form.ticket_title.errors else "")) }}
+          {% for err in form.ticket_title.errors %}
+            <div class="invalid-feedback">{{ err }}</div>
+          {% endfor %}
+        </div>
+        <div class="col-md-4">
+          <label for="{{ form.ticketmap_latexname.id }}" class="form-label fw-semibold">
+            {{ form.ticketmap_latexname.label.text }}
+          </label>
+          {{ form.ticketmap_latexname(class="form-control font-monospace" + (" is-invalid" if form.ticketmap_latexname.errors else "")) }}
+          {% for err in form.ticketmap_latexname.errors %}
+            <div class="invalid-feedback">{{ err }}</div>
+          {% endfor %}
+        </div>
+        <div class="col-12">
+          <label for="{{ form.ticket_description.id }}" class="form-label fw-semibold">
+            {{ form.ticket_description.label.text }}
+          </label>
+          {{ form.ticket_description(class="form-control" + (" is-invalid" if form.ticket_description.errors else "")) }}
+          {% for err in form.ticket_description.errors %}
+            <div class="invalid-feedback">{{ err }}</div>
+          {% endfor %}
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <div class="d-flex flex-wrap justify-content-between align-items-center gap-2">
+    <div class="d-flex gap-2">
+      {{ form.submit(class="btn btn-primary") }}
+      <a href="{{ url_for('admin.tags_list') }}" class="btn btn-outline-secondary">Abbrechen</a>
+    </div>
+    {% if not is_new and not tag.is_system_tag %}
+      <a href="{{ url_for('admin.tag_delete', tag_id=tag.id) }}" class="btn btn-outline-danger">
+        Tag löschen …
+      </a>
+    {% endif %}
+  </div>
+</form>
+{% endblock %}

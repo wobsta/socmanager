@@ -1,0 +1,132 @@
+{% extends "base.html" %}
+
+{% block title %}Verwaltung: Tags &amp; Projekte – Schwäbischer Oratorienchor{% endblock %}
+
+{% block content %}
+<div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-3">
+  <div class="d-flex align-items-baseline gap-2">
+    <h1 class="mb-0">Tags &amp; Projekte</h1>
+    <span class="badge text-bg-secondary">{{ rows | length }} Tags</span>
+  </div>
+  <div class="d-flex flex-wrap gap-2">
+    {% if pending_scan_count > 0 %}
+      <a href="{{ url_for('admin.tags_bulk_scan_page') }}"
+         class="btn btn-sm {% if bad_checksum_tags > 0 %}btn-danger{% else %}btn-warning{% endif %}">
+        Fehlende / fehlerhafte Aufnahmen scannen ({{ pending_scan_count }})
+      </a>
+    {% endif %}
+    {% if total_recording_tags > 0 %}
+      <a href="{{ url_for('admin.tags_bulk_scan_page', all=1) }}"
+         class="btn btn-sm btn-outline-secondary">
+        Alle Aufnahmen neu prüfen
+      </a>
+    {% endif %}
+    <a href="{{ url_for('admin.tag_new') }}" class="btn btn-sm btn-primary">
+      + Neuen Tag anlegen
+    </a>
+  </div>
+</div>
+
+{% for category, message in get_flashed_messages(with_categories=true) %}
+  <div class="alert alert-{{ category }} alert-dismissible fade show" role="alert">
+    {{ message }}
+    <button type="button" class="btn-close" data-bs-dismiss="alert" aria-label="Schließen"></button>
+  </div>
+{% endfor %}
+
+<div class="table-responsive">
+  <table class="table table-sm table-striped table-hover align-middle small mb-0">
+    <thead class="table-light">
+      <tr>
+        <th scope="col">Name</th>
+        <th scope="col">Beschreibung</th>
+        <th scope="col" class="text-end text-nowrap">Mitglieder</th>
+        <th scope="col" class="text-center text-nowrap">Sichtbar</th>
+        <th scope="col" class="text-nowrap">Aufnahme</th>
+        <th scope="col" class="text-end text-nowrap">Fotos</th>
+        <th scope="col" class="text-end text-nowrap">Karten</th>
+        <th scope="col" class="text-end text-nowrap">Aktion</th>
+      </tr>
+    </thead>
+    <tbody>
+      {% for r in rows %}
+        {% set t = r.tag %}
+        <tr>
+          <td class="text-nowrap">
+            <a href="{{ url_for('admin.tag_edit', tag_id=t.id) }}" class="fw-semibold text-decoration-none">
+              <code>{{ t.name }}</code>
+            </a>
+            {% if t.is_system_tag %}
+              <span class="badge text-bg-secondary ms-1">System</span>
+            {% endif %}
+          </td>
+          <td>{{ t.description or "—" }}</td>
+          <td class="text-end text-nowrap">{{ r.member_count }}</td>
+          <td class="text-center text-nowrap">
+            {% if t.visible %}
+              <span class="text-success" title="Für Mitglieder sichtbar">✓</span>
+            {% else %}
+              <span class="text-muted" title="Versteckt">—</span>
+            {% endif %}
+          </td>
+          <td>
+            {% if r.has_recording %}
+              <div class="d-flex flex-wrap align-items-center gap-1">
+                <code class="text-dark">{{ t.recording }}</code>
+                {% if r.rec_bad_count > 0 %}
+                  <span class="badge text-bg-danger">
+                    {{ r.rec_bad_count }} Prüfsumme fehlerhaft!
+                  </span>
+                {% elif r.rec_file_count == 0 %}
+                  <span class="badge text-bg-warning">ungescannt</span>
+                {% else %}
+                  <span class="badge text-bg-success">{{ r.rec_file_count }}&nbsp;Dateien ✓</span>
+                {% endif %}
+              </div>
+            {% else %}
+              <span class="text-muted">—</span>
+            {% endif %}
+          </td>
+          <td class="text-end text-nowrap">
+            {% if r.photo_count %}
+              {{ r.photo_count }}
+            {% elif t.photopath %}
+              <span class="badge text-bg-light border text-muted" title="{{ t.photopath }}">0</span>
+            {% else %}
+              <span class="text-muted">—</span>
+            {% endif %}
+          </td>
+          <td class="text-end text-nowrap">
+            {% if r.ticket_count %}
+              {{ r.ticket_count }}
+            {% elif t.ticket_title %}
+              <span class="text-muted">0</span>
+            {% else %}
+              <span class="text-muted">—</span>
+            {% endif %}
+          </td>
+          <td class="text-end text-nowrap">
+            <a href="{{ url_for('admin.tag_edit', tag_id=t.id) }}"
+               class="btn btn-sm btn-outline-primary py-0 px-2">
+              Bearbeiten
+            </a>
+            {% if r.has_recording %}
+              <a href="{{ url_for('admin.tag_scan_page', tag_id=t.id) }}"
+                 class="btn btn-sm {% if r.rec_bad_count > 0 %}btn-danger{% elif r.rec_file_count == 0 %}btn-warning{% else %}btn-outline-secondary{% endif %} py-0 px-2"
+                 title="Aufnahme-Metadaten (Dauer, Bytegröße, SHA-256) einlesen">
+                Scan
+              </a>
+            {% endif %}
+            {% if not t.is_system_tag %}
+              <a href="{{ url_for('admin.tag_delete', tag_id=t.id) }}"
+                 class="btn btn-sm btn-outline-danger py-0 px-2">
+                Löschen
+              </a>
+            {% endif %}
+          </td>
+        </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+</div>
+{% endblock %}
