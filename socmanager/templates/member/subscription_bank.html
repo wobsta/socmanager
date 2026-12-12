@@ -1,0 +1,37 @@
+{% extends "base.html" %}
+
+{% block title %}Kontoverbindung für Aufnahmen-Abo ändern – Schwäbischer Oratorienchor{% endblock %}
+
+{% block content %}
+<div class="d-flex flex-wrap justify-content-between align-items-baseline gap-2 mb-3">
+  <h1 class="mb-0">Kontoverbindung für Aufnahmen-Abo ändern</h1>
+  <a href="{{ url_for('member.recordings') }}" class="btn btn-sm btn-outline-secondary">
+    ← Zurück ohne Speichern
+  </a>
+</div>
+
+<p class="small text-muted">
+  Hier kannst Du eine neue Bankverbindung für die jährliche SEPA-Lastschrift Deines Aufnahmen-Abos hinterlegen.
+</p>
+
+{% if masked_iban %}
+<div class="alert alert-secondary small" role="status">
+  <strong>Aktuell hinterlegte Kontoverbindung:</strong>
+  {% if current_holder %}{{ current_holder }} · {% endif -%}
+  IBAN <code>{{ masked_iban }}</code>
+</div>
+{% endif %}
+
+<div class="card">
+  <div class="card-body">
+    <form action="{{ url_for('member.subscription_bank') }}" method="post" novalidate>
+      {{ form.hidden_tag() }}
+      {% include "member/_sepa_fields.html" %}
+      <div class="d-flex flex-wrap gap-2">
+        {{ form.submit(class="btn btn-primary") }}
+        <a href="{{ url_for('member.recordings') }}" class="btn btn-outline-secondary">Abbrechen</a>
+      </div>
+    </form>
+  </div>
+</div>
+{% endblock %}

@@ -1,8 +1,12 @@
 from __future__ import annotations
 
 import datetime
+from email.message import EmailMessage
+from email.utils import formatdate
 import io
+from pathlib import Path
 import re
+import smtplib
 
 from flask import (
     Blueprint,
@@ -22,8 +26,43 @@ from sqlalchemy.orm import selectinload
 
 from ..auth import get_current_member, login_required
 from ..db import get_db
-from ..forms import MemberAccessForm, MemberDataForm, parse_coord_decimal
-from ..models import Attachment, Change, Circular, Member, Message
+from ..forms import (
+    MemberAccessForm,
+    MemberDataForm,
+    SingleRecordingOrderForm,
+    SubscriptionBankUpdateForm,
+    SubscriptionCancelForm,
+    SubscriptionOrderForm,
+    make_select_choice,
+    parse_coord_decimal,
+)
+from ..helpers import passwd as passwd_helper
+from ..helpers.recordings import (
+    AUDIO_MIMETYPES,
+    format_duration,
+    format_exact_bytes,
+    format_filesize,
+    is_safe_path_component,
+    iter_track_bytes,
+    iter_zip_bytes,
+    list_format_files,
+    make_checksum_mismatch_handler,
+    stream_with_sha256_check,
+    update_webdav_password,
+)
+from ..helpers.sepa import mask_iban_x
+from ..models import (
+    Attachment,
+    Change,
+    Circular,
+    Instance,
+    Member,
+    Message,
+    Recording,
+    RecordingFile,
+    Subscription,
+    Tag,
+)
 from ..password import hash_password_for_storage, verify_password
 
 bp = Blueprint("member", __name__, url_prefix="/member")
@@ -468,13 +507,584 @@ def message_attachment(name: str, filename: str) -> Response:
     )
 
 
+def _split_tag_description(tag: Tag) -> tuple[str, str]:
+    raw = (tag.description or tag.name).strip()
+    if " (" in raw and raw.endswith(")"):
+        title, rest = raw.rsplit(" (", 1)
+        return title.strip(), rest[:-1].strip()
+    return raw, ""
+
+
+def _get_recording_tag_or_404(session, slug: str) -> Tag:
+    if not is_safe_path_component(slug):
+        abort(404)
+    tag = session.scalar(
+        select(Tag)
+        .join(Instance, Tag.instance_id == Instance.id)
+        .where(
+            Instance.name == current_app.config["INSTANCE_NAME"],
+            Tag.recording == slug,
+        )
+    )
+    if tag is None:
+        abort(404)
+    return tag
+
+
+def _member_can_access_recording(session, member: Member, tag_id: int) -> bool:
+    if member.subscription_active:
+        return True
+    owned_id = session.scalar(
+        select(Recording.id).where(
+            Recording.member_id == member.id,
+            Recording.tag_id == tag_id,
+        )
+    )
+    return owned_id is not None
+
+
+def _build_recording_catalog(session, tags: list[Tag]) -> list[dict]:
+    if not tags:
+        return []
+    tag_ids = [t.id for t in tags]
+    all_files = session.scalars(
+        select(RecordingFile)
+        .where(RecordingFile.tag_id.in_(tag_ids))
+        .order_by(RecordingFile.filename)
+    ).all()
+    files_by_tag: dict[int, list[RecordingFile]] = {}
+    for rf in all_files:
+        files_by_tag.setdefault(rf.tag_id, []).append(rf)
+
+    catalog: list[dict] = []
+    for t in tags:
+        slug = (t.recording or "").strip()
+        work_title, season_label = _split_tag_description(t)
+        rfs = files_by_tag.get(t.id, [])
+        by_name = {rf.filename: rf for rf in rfs}
+
+        formats_info = []
+        canonical_duration: int | None = None
+        latest_ts: datetime.datetime | None = None
+        canonical_track_count: int | None = None
+
+        for rf in rfs:
+            if latest_ts is None or rf.timestamp > latest_ts:
+                latest_ts = rf.timestamp
+
+        for fmt, badge_label in (("mp3", "MP3"), ("flac", "FLAC"), ("wav", "WAV")):
+            ext = f".{fmt}"
+            tracks = [rf for rf in rfs if rf.filename.endswith(ext)]
+            zip_name = f"{slug}_{fmt}.zip"
+            zip_rf = by_name.get(zip_name)
+            fmt_duration = (
+                zip_rf.duration
+                if zip_rf is not None
+                else (sum(tr.duration for tr in tracks) if tracks else None)
+            )
+            if canonical_duration is None and fmt_duration is not None:
+                canonical_duration = fmt_duration
+            if canonical_track_count is None and tracks:
+                canonical_track_count = len(tracks)
+
+            formats_info.append(
+                {
+                    "fmt": fmt,
+                    "label": badge_label,
+                    "track_count": len(tracks) if tracks else None,
+                    "zip_name": zip_name,
+                    "zip_size_label": (
+                        format_filesize(zip_rf.size) if zip_rf is not None else None
+                    ),
+                    "zip_size_bytes_label": (
+                        format_exact_bytes(zip_rf.size)
+                        if zip_rf is not None
+                        else None
+                    ),
+                    "zip_sha256": zip_rf.sha256 if zip_rf is not None else None,
+                    "zip_duration_label": (
+                        format_duration(fmt_duration)
+                        if fmt_duration is not None
+                        else None
+                    ),
+                }
+            )
+
+        catalog.append(
+            {
+                "tag": t,
+                "slug": slug,
+                "title": work_title,
+                "season": season_label,
+                "has_metadata": bool(rfs),
+                "track_count": canonical_track_count,
+                "duration_label": (
+                    format_duration(canonical_duration)
+                    if canonical_duration is not None
+                    else None
+                ),
+                "recorded_at": latest_ts,
+                "formats": formats_info,
+            }
+        )
+    return catalog
+
+
 @bp.route("/recordings.html")
 @login_required
-def recordings_placeholder() -> str:
+def recordings() -> str:
+    member = get_current_member()
+    assert member is not None
+    session = get_db()
+
+    all_recording_tags = list(
+        session.scalars(
+            select(Tag)
+            .join(Instance, Tag.instance_id == Instance.id)
+            .where(
+                Instance.name == current_app.config["INSTANCE_NAME"],
+                Tag.recording.is_not(None),
+                Tag.recording != "",
+            )
+            .order_by(desc(Tag.id))
+        ).all()
+    )
+
+    owned_tag_ids = set(
+        session.scalars(
+            select(Recording.tag_id).where(Recording.member_id == member.id)
+        ).all()
+    )
+
+    if member.subscription_active:
+        visible_tags = all_recording_tags
+        buyable_count = 0
+        is_paying_subscriber = bool(
+            (member.subscription_iban or "").strip()
+            or session.scalar(
+                select(Subscription.id)
+                .where(Subscription.member_id == member.id)
+                .limit(1)
+            )
+        )
+    else:
+        visible_tags = [t for t in all_recording_tags if t.id in owned_tag_ids]
+        buyable_count = sum(
+            1 for t in all_recording_tags if t.id not in owned_tag_ids
+        )
+        is_paying_subscriber = False
+
+    catalog = _build_recording_catalog(session, visible_tags)
     return render_template(
-        "member/placeholder.html",
-        page_title="Aufnahmen",
-        heading="Konzertmitschnitte & Aufnahmen-Abo",
+        "member/recordings.html",
+        catalog=catalog,
+        buyable_count=buyable_count,
+        is_paying_subscriber=is_paying_subscriber,
+        recording_price=current_app.config["RECORDING_PRICE"],
+        subscription_initial=current_app.config["SUBSCRIPTION_INITIAL"],
+        subscription_annual=current_app.config["SUBSCRIPTION_ANNUAL"],
+    )
+
+
+@bp.route("/recording/<slug>/index-<fmt>.html")
+@login_required
+def recording_track_list(slug: str, fmt: str) -> str:
+    if fmt not in ("mp3", "flac", "wav"):
+        abort(404)
+    member = get_current_member()
+    assert member is not None
+    session = get_db()
+    tag = _get_recording_tag_or_404(session, slug)
+    if not _member_can_access_recording(session, member, tag.id):
+        abort(403)
+
+    recording_root = Path(current_app.config["RECORDING_PATH"])
+    disk_files = list_format_files(recording_root, slug, fmt)
+
+    meta_rows = session.scalars(
+        select(RecordingFile)
+        .where(RecordingFile.tag_id == tag.id)
+        .order_by(RecordingFile.filename)
+    ).all()
+    meta_by_name = {rf.filename: rf for rf in meta_rows}
+
+    ext = f".{fmt}"
+    filenames = (
+        disk_files
+        if disk_files
+        else [rf.filename for rf in meta_rows if rf.filename.endswith(ext)]
+    )
+
+    tracks = []
+    duration_sum = 0
+    have_all_durations = bool(filenames)
+    for fname in filenames:
+        rf = meta_by_name.get(fname)
+        if rf is not None:
+            duration_sum += rf.duration
+        else:
+            have_all_durations = False
+        tracks.append(
+            {
+                "filename": fname,
+                "timestamp": rf.timestamp if rf is not None else None,
+                "duration_label": (
+                    format_duration(rf.duration) if rf is not None else None
+                ),
+                "size_label": (
+                    format_filesize(rf.size) if rf is not None else None
+                ),
+                "size_bytes_label": (
+                    format_exact_bytes(rf.size) if rf is not None else None
+                ),
+                "sha256": rf.sha256 if rf is not None else None,
+            }
+        )
+
+    zip_name = f"{slug}_{fmt}.zip"
+    zip_rf = meta_by_name.get(zip_name)
+    total_dur = (
+        zip_rf.duration
+        if zip_rf is not None
+        else (duration_sum if have_all_durations else None)
+    )
+    work_title, season_label = _split_tag_description(tag)
+
+    return render_template(
+        "member/recording.html",
+        tag=tag,
+        slug=slug,
+        fmt=fmt,
+        fmt_upper=fmt.upper(),
+        title=work_title,
+        season=season_label,
+        tracks=tracks,
+        total_duration_label=(
+            format_duration(total_dur) if total_dur is not None else None
+        ),
+        zip_name=zip_name,
+        zip_size_label=(
+            format_filesize(zip_rf.size) if zip_rf is not None else None
+        ),
+        zip_size_bytes_label=(
+            format_exact_bytes(zip_rf.size) if zip_rf is not None else None
+        ),
+        zip_sha256=zip_rf.sha256 if zip_rf is not None else None,
+    )
+
+
+@bp.route("/recording/<archive_name>.zip")
+@login_required
+def recording_zip_download(archive_name: str) -> Response:
+    slug, sep, fmt = archive_name.rpartition("_")
+    if not sep or fmt not in ("mp3", "flac", "wav"):
+        abort(404)
+    member = get_current_member()
+    assert member is not None
+    session = get_db()
+    tag = _get_recording_tag_or_404(session, slug)
+    if not _member_can_access_recording(session, member, tag.id):
+        abort(403)
+
+    recording_root = Path(current_app.config["RECORDING_PATH"])
+    if not list_format_files(recording_root, slug, fmt):
+        abort(404)
+
+    zip_filename = f"{slug}_{fmt}.zip"
+    meta = session.scalar(
+        select(RecordingFile).where(
+            RecordingFile.tag_id == tag.id,
+            RecordingFile.filename == zip_filename,
+        )
+    )
+
+    mismatch_cb = make_checksum_mismatch_handler()
+    stream = stream_with_sha256_check(
+        iter_zip_bytes(recording_root, slug, fmt),
+        recording_file_id=meta.id if meta is not None else None,
+        expected_sha256=meta.sha256 if meta is not None else None,
+        expected_size=meta.size if meta is not None else None,
+        on_mismatch=mismatch_cb,
+    )
+    headers = {
+        "Content-Disposition": f'attachment; filename="{zip_filename}"',
+    }
+    if meta is not None and meta.checksum_ok:
+        headers["Content-Length"] = str(meta.size)
+
+    return Response(
+        stream,
+        mimetype="application/zip",
+        headers=headers,
+        direct_passthrough=True,
+    )
+
+
+@bp.route("/recording/<slug>/<filename>")
+@login_required
+def recording_track_download(slug: str, filename: str) -> Response:
+    if not is_safe_path_component(filename) or "." not in filename:
+        abort(404)
+    ext = filename.rsplit(".", 1)[-1].lower()
+    if ext not in ("mp3", "flac", "wav"):
+        abort(404)
+
+    member = get_current_member()
+    assert member is not None
+    session = get_db()
+    tag = _get_recording_tag_or_404(session, slug)
+    if not _member_can_access_recording(session, member, tag.id):
+        abort(403)
+
+    recording_root = Path(current_app.config["RECORDING_PATH"])
+    if filename not in list_format_files(recording_root, slug, ext):
+        abort(404)
+
+    meta = session.scalar(
+        select(RecordingFile).where(
+            RecordingFile.tag_id == tag.id,
+            RecordingFile.filename == filename,
+        )
+    )
+
+    mismatch_cb = make_checksum_mismatch_handler()
+    stream = stream_with_sha256_check(
+        iter_track_bytes(recording_root, slug, filename),
+        recording_file_id=meta.id if meta is not None else None,
+        expected_sha256=meta.sha256 if meta is not None else None,
+        expected_size=meta.size if meta is not None else None,
+        on_mismatch=mismatch_cb,
+    )
+    headers = {
+        "Content-Disposition": f'attachment; filename="{filename}"',
+    }
+    if meta is not None and meta.checksum_ok:
+        headers["Content-Length"] = str(meta.size)
+
+    return Response(
+        stream,
+        mimetype=AUDIO_MIMETYPES[ext],
+        headers=headers,
+        direct_passthrough=True,
+    )
+
+
+@bp.route("/recording_form.html", methods=["GET", "POST"])
+@login_required
+def recording_form():
+    member = get_current_member()
+    assert member is not None
+    if member.subscription_active:
+        flash("Dein Voll-Abo umfasst bereits das gesamte Aufnahmen-Archiv.", "info")
+        return redirect(url_for("member.recordings"))
+
+    session = get_db()
+    owned_tag_ids = set(
+        session.scalars(
+            select(Recording.tag_id).where(Recording.member_id == member.id)
+        ).all()
+    )
+    buyable_tags = [
+        t
+        for t in session.scalars(
+            select(Tag)
+            .join(Instance, Tag.instance_id == Instance.id)
+            .where(
+                Instance.name == current_app.config["INSTANCE_NAME"],
+                Tag.recording.is_not(None),
+                Tag.recording != "",
+            )
+            .order_by(desc(Tag.id))
+        ).all()
+        if t.id not in owned_tag_ids
+    ]
+
+    if not buyable_tags:
+        flash("Du hast bereits Zugriff auf alle verfügbaren Einzelaufnahmen.", "info")
+        return redirect(url_for("member.recordings"))
+
+    form = SingleRecordingOrderForm()
+    form.recording.choices = [
+        make_select_choice(
+            t.recording or "",
+            _split_tag_description(t)[0],
+        )
+        for t in buyable_tags
+    ]
+
+    if request.method == "GET":
+        preselect = (request.args.get("recording") or "").strip()
+        if any((t.recording or "") == preselect for t in buyable_tags):
+            form.recording.data = preselect
+
+    if form.validate_on_submit():
+        selected_slug = (form.recording.data or "").strip()
+        chosen_tag = next(
+            (t for t in buyable_tags if (t.recording or "") == selected_slug),
+            None,
+        )
+        if chosen_tag is None:
+            form.recording.errors.append("Ungültige Auswahl.")
+        else:
+            price = int(current_app.config["RECORDING_PRICE"])
+            session.add(
+                Recording(
+                    member_id=member.id,
+                    tag_id=chosen_tag.id,
+                    account_holder=(form.holder.data or "").strip(),
+                    account_iban=(form.iban.data or "").strip(),
+                    account_bic=(form.bic.data or "").strip(),
+                    amount=price,
+                )
+            )
+            session.commit()
+            title, _ = _split_tag_description(chosen_tag)
+            flash(
+                f"Die Aufnahme „{title}“ wurde freigeschaltet ({price}\u00a0€ per SEPA-Lastschrift zum Jahresende).",
+                "success",
+            )
+            return redirect(url_for("member.recordings"))
+
+    return render_template(
+        "member/recording_form.html",
+        form=form,
+        recording_price=current_app.config["RECORDING_PRICE"],
+    )
+
+
+@bp.route("/subscription_form.html", methods=["GET", "POST"])
+@login_required
+def subscription_form():
+    member = get_current_member()
+    assert member is not None
+    if member.subscription_active:
+        flash("Dein Aufnahmen-Voll-Abo ist bereits aktiv.", "info")
+        return redirect(url_for("member.recordings"))
+
+    form = SubscriptionOrderForm()
+    if form.validate_on_submit():
+        session = get_db()
+        initial_amount = int(current_app.config["SUBSCRIPTION_INITIAL"])
+        new_pw = passwd_helper.generate_alphanumeric()
+
+        member.subscription_holder = (form.holder.data or "").strip()
+        member.subscription_iban = (form.iban.data or "").strip()
+        member.subscription_bic = (form.bic.data or "").strip()
+        member.subscription_active = True
+        member.subscription_pw = new_pw
+        session.add(
+            Subscription(
+                member_id=member.id,
+                amount=initial_amount,
+            )
+        )
+        update_webdav_password(
+            str(current_app.config["HTPASSWD_BIN"]),
+            Path(current_app.config["SUBSCRIPTION_PASSWDFILE"]),
+            member.id,
+            new_pw,
+        )
+        session.commit()
+        flash(
+            "Dein Aufnahmen-Voll-Abo ist ab sofort aktiv! Unten findest Du Deine WebDAV-Zugangsdaten und das komplette Archiv.",
+            "success",
+        )
+        return redirect(url_for("member.recordings"))
+
+    return render_template(
+        "member/subscription_form.html",
+        form=form,
+        subscription_initial=current_app.config["SUBSCRIPTION_INITIAL"],
+        subscription_annual=current_app.config["SUBSCRIPTION_ANNUAL"],
+    )
+
+
+@bp.route("/subscription_bank.html", methods=["GET", "POST"])
+@login_required
+def subscription_bank():
+    member = get_current_member()
+    assert member is not None
+    if not member.subscription_active:
+        return redirect(url_for("member.recordings"))
+
+    # Intentionally start with blank fields on GET so stored IBAN/BIC is never rendered in HTML
+    form = SubscriptionBankUpdateForm()
+    if form.validate_on_submit():
+        session = get_db()
+        member.subscription_holder = (form.holder.data or "").strip()
+        member.subscription_iban = (form.iban.data or "").strip()
+        member.subscription_bic = (form.bic.data or "").strip()
+        session.commit()
+        flash(
+            "Deine neue Kontoverbindung für das Aufnahmen-Abo wurde gespeichert.",
+            "success",
+        )
+        return redirect(url_for("member.recordings"))
+
+    return render_template(
+        "member/subscription_bank.html",
+        form=form,
+        masked_iban=mask_iban_x(member.subscription_iban or ""),
+        current_holder=(member.subscription_holder or "").strip(),
+    )
+
+
+@bp.route("/subscription_cancel.html", methods=["GET", "POST"])
+@login_required
+def subscription_cancel():
+    member = get_current_member()
+    assert member is not None
+    if not member.subscription_active:
+        return redirect(url_for("member.recordings"))
+
+    year = datetime.date.today().year
+    form = SubscriptionCancelForm()
+    if form.validate_on_submit():
+        to_addr = current_app.config["FROM_EMAIL"]
+        member_emails = [
+            addr.strip()
+            for addr in (member.email or "").split(",")
+            if addr.strip()
+        ]
+        note_text = (form.note.data or "").strip()
+        lines = [
+            f"Kündigung Aufnahmen-Abonnement zum Jahresende (31.12.{year})",
+            "",
+            f"Mitglied: {member.firstname} {member.lastname} (ID {member.id}, WebDAV m{member.id})",
+            f"Mandatsreferenz: m{member.id}-abo",
+            f"E-Mail: {', '.join(member_emails) if member_emails else '(keine hinterlegt)'}",
+            f"Zeitpunkt: {datetime.datetime.now().strftime('%d.%m.%Y %H:%M:%S')}",
+            f"Wirksam zum: 31.12.{year} (das laufende Jahr {year} wird beim Jahresabschluss noch regulär abgerechnet)",
+        ]
+        if note_text:
+            lines.extend(["", "Nachricht des Mitglieds:", note_text])
+
+        if not current_app.config.get("DEV", True):
+            msg = EmailMessage()
+            msg["Subject"] = (
+                f"SOC Aufnahmen-Abo Kündigung zum 31.12.{year} "
+                f"(m{member.id} {member.firstname} {member.lastname})"
+            )
+            msg["From"] = to_addr
+            msg["To"] = to_addr
+            if member_emails:
+                msg["Reply-To"] = member_emails[0]
+            msg["Date"] = formatdate(localtime=True)
+            msg.set_content("\n".join(lines) + "\n")
+            with smtplib.SMTP("localhost") as smtp:
+                smtp.send_message(msg, from_addr=to_addr, to_addrs=[to_addr])
+
+        flash(
+            f"Deine Kündigung des Aufnahmen-Abos zum 31.12.{year} wurde an die Chorverwaltung übermittelt. "
+            f"Bis zum Jahresende behältst Du vollen Zugriff (der Beitrag für {year} wird beim Jahresabschluss noch regulär abgerechnet).",
+            "success",
+        )
+        return redirect(url_for("member.recordings"))
+
+    return render_template(
+        "member/subscription_cancel.html",
+        form=form,
+        cancel_year=year,
     )
 
 

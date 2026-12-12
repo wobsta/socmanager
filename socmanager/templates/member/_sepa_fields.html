@@ -1,0 +1,23 @@
+<div class="mb-3">
+  <label for="{{ form.holder.id }}" class="form-label fw-semibold">{{ form.holder.label.text }}</label>
+  {{ form.holder(class="form-control" + (" is-invalid" if form.holder.errors else ""), autocomplete="name") }}
+  {% for err in form.holder.errors %}
+    <div class="invalid-feedback">{{ err }}</div>
+  {% endfor %}
+</div>
+
+<div class="mb-3">
+  <label for="{{ form.iban.id }}" class="form-label fw-semibold">{{ form.iban.label.text }}</label>
+  {{ form.iban(class="form-control font-monospace" + (" is-invalid" if form.iban.errors else ""), placeholder="DE00 0000 0000 0000 0000 00", autocomplete="off") }}
+  {% for err in form.iban.errors %}
+    <div class="invalid-feedback">{{ err }}</div>
+  {% endfor %}
+</div>
+
+<div class="mb-4">
+  <label for="{{ form.bic.id }}" class="form-label fw-semibold">{{ form.bic.label.text }}</label>
+  {{ form.bic(class="form-control font-monospace" + (" is-invalid" if form.bic.errors else ""), placeholder="z. B. BYLADEM1MLM", autocomplete="off") }}
+  {% for err in form.bic.errors %}
+    <div class="invalid-feedback">{{ err }}</div>
+  {% endfor %}
+</div>

@@ -1,0 +1,47 @@
+{% extends "base.html" %}
+
+{% block title %}Einzelne Aufnahme kaufen – Schwäbischer Oratorienchor{% endblock %}
+
+{% block content %}
+<div class="d-flex flex-wrap justify-content-between align-items-baseline gap-2 mb-3">
+  <h1 class="mb-0">Einzelne Aufnahme kaufen</h1>
+  <a href="{{ url_for('member.recordings') }}" class="btn btn-sm btn-outline-secondary">
+    ← Zurück ohne Kauf
+  </a>
+</div>
+
+<p class="small text-muted">
+  Mit diesem Formular kannst Du einen einzelnen Konzertmitschnitt kaufen. Er kostet
+  <strong>{{ recording_price }}&nbsp;€</strong> und wird per SEPA-Basislastschrift bezahlt.
+  Weitere Informationen findest Du auf der <a href="/member/wiki/recordings">Wiki-Seite zu den Aufnahmen</a>.
+</p>
+
+<div class="alert alert-info small" role="note">
+  <strong>Hinweis:</strong> Die Aufnahme steht Dir unmittelbar nach der Bestellung zum Download bereit.
+  Die Lastschrift wird erst gesammelt zum Jahresende ausgelöst; zuvor erhältst Du eine Vorabankündigung
+  samt Mandatsreferenz per E-Mail, sodass bei einem versehentlichen Kauf problemlos noch eine Stornierung möglich ist.
+</div>
+
+<div class="card">
+  <div class="card-body">
+    <form action="{{ url_for('member.recording_form') }}" method="post" novalidate>
+      {{ form.hidden_tag() }}
+
+      <div class="mb-3">
+        <label for="{{ form.recording.id }}" class="form-label fw-semibold">{{ form.recording.label.text }}</label>
+        {{ form.recording(class="form-select" + (" is-invalid" if form.recording.errors else "")) }}
+        {% for err in form.recording.errors %}
+          <div class="invalid-feedback">{{ err }}</div>
+        {% endfor %}
+      </div>
+
+      {% include "member/_sepa_fields.html" %}
+
+      <div class="d-flex flex-wrap gap-2">
+        {{ form.submit(class="btn btn-primary") }}
+        <a href="{{ url_for('member.recordings') }}" class="btn btn-outline-secondary">Abbrechen</a>
+      </div>
+    </form>
+  </div>
+</div>
+{% endblock %}

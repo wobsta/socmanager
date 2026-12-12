@@ -1,0 +1,52 @@
+{% extends "base.html" %}
+
+{% block title %}Aufnahmen-Abo kündigen – Schwäbischer Oratorienchor{% endblock %}
+
+{% block content %}
+<div class="d-flex flex-wrap justify-content-between align-items-baseline gap-2 mb-3">
+  <h1 class="mb-0">Aufnahmen-Abo zum Jahresende kündigen</h1>
+  <a href="{{ url_for('member.recordings') }}" class="btn btn-sm btn-outline-secondary">
+    ← Zurück ohne Kündigung
+  </a>
+</div>
+
+<div class="alert alert-info small" role="note">
+  <strong>Hinweis zur Kündigungsfrist:</strong>
+  Eine Kündigung des Aufnahmen-Abos gilt immer zum Ende des laufenden Kalenderjahres
+  (<strong>31.12.{{ cancel_year }}</strong>). Bis dahin behältst Du vollen Zugriff auf alle Aufnahmen
+  und WebDAV; der Beitrag für das laufende Jahr {{ cancel_year }} wird beim Jahresabschluss noch regulär abgerechnet.
+</div>
+
+<div class="card">
+  <div class="card-body">
+    <form action="{{ url_for('member.subscription_cancel') }}" method="post" novalidate>
+      {{ form.hidden_tag() }}
+
+      <div class="mb-3">
+        <div class="form-check">
+          {{ form.confirm_cancel(class="form-check-input" + (" is-invalid" if form.confirm_cancel.errors else "")) }}
+          <label class="form-check-label fw-semibold" for="{{ form.confirm_cancel.id }}">
+            {{ form.confirm_cancel.label.text }}
+          </label>
+          {% for err in form.confirm_cancel.errors %}
+            <div class="invalid-feedback">{{ err }}</div>
+          {% endfor %}
+        </div>
+      </div>
+
+      <div class="mb-4">
+        <label for="{{ form.note.id }}" class="form-label fw-semibold">{{ form.note.label.text }}</label>
+        {{ form.note(class="form-control" + (" is-invalid" if form.note.errors else ""), rows=3) }}
+        {% for err in form.note.errors %}
+          <div class="invalid-feedback">{{ err }}</div>
+        {% endfor %}
+      </div>
+
+      <div class="d-flex flex-wrap gap-2">
+        {{ form.submit(class="btn btn-danger") }}
+        <a href="{{ url_for('member.recordings') }}" class="btn btn-outline-secondary">Abbrechen</a>
+      </div>
+    </form>
+  </div>
+</div>
+{% endblock %}

@@ -5,9 +5,9 @@ import re
 from flask_wtf import FlaskForm
 
 try:
-    from wtforms import SelectChoice as _select_choice
+    from wtforms import SelectChoice as make_select_choice
 except ImportError:  # WTForms < 3.3 fallback
-    def _select_choice(value: str, label: str):  # type: ignore[misc]
+    def make_select_choice(value: str, label: str):  # type: ignore[misc]
         return (value, label)
 from wtforms import (
     BooleanField,
@@ -29,6 +29,8 @@ from wtforms.validators import (
     Optional,
     ValidationError,
 )
+
+from .helpers import iban as iban_helper
 
 EMAIL_PATTERN = re.compile(
     r'^[a-zA-Z0-9!#$%&\\"*=?^\'()|~_\-.+/]+@([a-zA-Z0-9\-]+\.)+[a-zA-Z]{2,8}$'
@@ -61,7 +63,10 @@ def validate_email_list(form: FlaskForm, field: StringField) -> None:
 class NewsletterForm(FlaskForm):
     gender = SelectField(
         "Anrede",
-        choices=[_select_choice("female", "Frau"), _select_choice("male", "Herr")],
+        choices=[
+            make_select_choice("female", "Frau"),
+            make_select_choice("male", "Herr"),
+        ],
         validators=[DataRequired(message="Notwendige Angabe.")],
     )
     name = StringField(
@@ -282,3 +287,94 @@ class MemberAccessForm(FlaskForm):
         ],
     )
     submit = SubmitField("Speichern")
+
+
+def normalize_compact_upper(value: str | None) -> str | None:
+    if isinstance(value, str):
+        return "".join(value.split()).upper()
+    return value
+
+
+class SepaBankDetailsForm(FlaskForm):
+    holder = StringField(
+        "Kontoinhaber",
+        filters=[strip_whitespace],
+        validators=[
+            DataRequired(message="Bitte den Kontoinhaber angeben."),
+            Length(max=200),
+        ],
+    )
+    iban = StringField(
+        "IBAN",
+        filters=[normalize_compact_upper],
+        validators=[
+            DataRequired(message="Bitte die IBAN angeben."),
+            Length(max=42),
+        ],
+    )
+    bic = StringField(
+        "BIC",
+        filters=[normalize_compact_upper],
+        validators=[
+            DataRequired(message="Bitte den BIC angeben."),
+            Length(max=20),
+        ],
+    )
+
+    def validate_iban(self, field: StringField) -> None:
+        raw = (field.data or "").strip()
+        if raw and not iban_helper.ibanvalid(raw):
+            raise ValidationError("Ungültige IBAN – bitte Eingabe prüfen.")
+
+    def validate_bic(self, field: StringField) -> None:
+        bic = (field.data or "").strip()
+        if not bic:
+            return
+        if (
+            len(bic) not in (8, 11)
+            or not bic[:6].isalpha()
+            or not bic[6:].isalnum()
+        ):
+            raise ValidationError(
+                "Ungültiger BIC (muss 8 oder 11 Zeichen lang sein)."
+            )
+        iban_val = (self.iban.data or "").strip()
+        if len(iban_val) >= 2 and iban_helper.ibanvalid(iban_val):
+            if bic[4:6] != iban_val[:2]:
+                raise ValidationError(
+                    "Der Ländercode im BIC passt nicht zur angegebenen IBAN."
+                )
+
+
+class SubscriptionOrderForm(SepaBankDetailsForm):
+    submit = SubmitField("Aufnahmen-Abo bestellen")
+
+
+class SubscriptionBankUpdateForm(SepaBankDetailsForm):
+    submit = SubmitField("Kontoverbindung speichern")
+
+
+class SubscriptionCancelForm(FlaskForm):
+    confirm_cancel = BooleanField(
+        "Ich möchte mein Aufnahmen-Abo verbindlich zum Ende des laufenden Kalenderjahres kündigen.",
+        validators=[
+            DataRequired(
+                message="Bitte bestätige die Kündigung über das Auswahlfeld."
+            )
+        ],
+    )
+    note = TextAreaField(
+        "Optionale Nachricht an die Chorverwaltung",
+        filters=[strip_whitespace],
+        validators=[Optional(), Length(max=1000)],
+    )
+    submit = SubmitField("Abo zum Jahresende kündigen")
+
+
+class SingleRecordingOrderForm(SepaBankDetailsForm):
+    recording = SelectField(
+        "Aufnahme",
+        choices=[],
+        validators=[DataRequired(message="Bitte eine Aufnahme auswählen.")],
+    )
+    submit = SubmitField("Einzelne Aufnahme kaufen")

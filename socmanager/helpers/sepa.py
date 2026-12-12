@@ -45,6 +45,17 @@ def mask_iban(iban: str) -> str:
     return f"{cleaned[:4]}…{cleaned[-4:]}"
 
 
+def mask_iban_x(iban: str) -> str:
+    """Mask an IBAN in 4-char blocks with X placeholders (e.g. 'DEXX XXXX XXXX XXXX XX96 05')."""
+    cleaned = "".join(iban.split()).upper()
+    if not cleaned:
+        return ""
+    if len(cleaned) <= 6:
+        return "X" * len(cleaned)
+    masked = cleaned[:2] + ("X" * (len(cleaned) - 6)) + cleaned[-4:]
+    return " ".join(masked[i : i + 4] for i in range(0, len(masked), 4))
+
+
 def _sub_text(parent: ET.Element, tag: str, text: str, attrib: dict[str, str] | None = None) -> ET.Element:
     elem = ET.SubElement(parent, tag, attrib or {})
     elem.text = text

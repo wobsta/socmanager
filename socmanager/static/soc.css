@@ -778,6 +778,22 @@ html.soc-fullscreen .soc-footer {
   opacity: 0.92;
 }
 
+/* Clickable file-size unit toggle (human-readable <-> exact bytes) */
+.soc-size-toggle-hdr,
+.soc-size-toggle {
+  cursor: pointer;
+  user-select: none;
+}
+
+.soc-size-toggle {
+  border-bottom: 1px dotted #9ca3af;
+}
+
+.soc-size-toggle:hover,
+.soc-size-toggle-hdr:hover {
+  color: var(--soc-blue);
+}
+
 /* Clean print output (replaces legacy POST printview toggle) */
 @media print {
   body {

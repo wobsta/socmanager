@@ -1,0 +1,39 @@
+{% extends "base.html" %}
+
+{% block title %}Aufnahmen-Abo bestellen – Schwäbischer Oratorienchor{% endblock %}
+
+{% block content %}
+<div class="d-flex flex-wrap justify-content-between align-items-baseline gap-2 mb-3">
+  <h1 class="mb-0">Aufnahmen-Abo bestellen</h1>
+  <a href="{{ url_for('member.recordings') }}" class="btn btn-sm btn-outline-secondary">
+    ← Zurück ohne Bestellung
+  </a>
+</div>
+
+<p class="small text-muted">
+  Mit diesem Formular bestellst Du das Aufnahmen-Voll-Abo. Das Abo kostet erstmalig
+  <strong>{{ subscription_initial }}&nbsp;€</strong> sowie in den Folgejahren
+  <strong>{{ subscription_annual }}&nbsp;€</strong> pro Jahr (Zahlung per SEPA-Basislastschrift).
+  Neben dem Download im Mitgliederbereich erhältst Du direkten Lesezugriff auf die Komplettbibliothek per WebDAV.
+  Weitere Informationen findest Du auf der <a href="/member/wiki/recordings">Wiki-Seite zu den Aufnahmen</a>.
+</p>
+
+<div class="alert alert-info small" role="note">
+  <strong>Hinweis:</strong> Der Vollzugriff inklusive WebDAV wird sofort freigeschaltet.
+  Die Lastschrift erfolgt gesammelt zum Jahresende nach vorheriger Ankündigung und Mitteilung der Mandatsreferenz per E-Mail;
+  bei Problemen ist zunächst problemlos noch eine Stornierung möglich.
+</div>
+
+<div class="card">
+  <div class="card-body">
+    <form action="{{ url_for('member.subscription_form') }}" method="post" novalidate>
+      {{ form.hidden_tag() }}
+      {% include "member/_sepa_fields.html" %}
+      <div class="d-flex flex-wrap gap-2">
+        {{ form.submit(class="btn btn-primary") }}
+        <a href="{{ url_for('member.recordings') }}" class="btn btn-outline-secondary">Abbrechen</a>
+      </div>
+    </form>
+  </div>
+</div>
+{% endblock %}

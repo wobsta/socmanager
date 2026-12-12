@@ -11,6 +11,7 @@ from sqlalchemy.orm import Session
 from socmanager.helpers.recordings import (
     compute_stream_size_and_sha256,
     format_duration,
+    format_exact_bytes,
     format_filesize,
     is_safe_path_component,
     iter_track_bytes,
@@ -83,6 +84,7 @@ def test_rounding_and_formatting_helpers():
     assert format_filesize(2048) == "2,0\u00a0kB"
     assert format_filesize(5 * 1024 * 1024) == "5,0\u00a0MB"
     assert format_filesize(3 * 1024 * 1024 * 1024) == "3,00\u00a0GB"
+    assert format_exact_bytes(1342177) == "1.342.177\u00a0Bytes"
 
     assert is_safe_path_component("20261120_schumann_nachtlied_peri") is True
     assert is_safe_path_component("../secret") is False

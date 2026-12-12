@@ -1,0 +1,187 @@
+{% extends "base.html" %}
+
+{% block title %}Aufnahmen – Schwäbischer Oratorienchor{% endblock %}
+
+{% block content %}
+<h1>Aufnahmen</h1>
+
+{% for category, message in get_flashed_messages(with_categories=true) %}
+  <div class="alert alert-{{ category }} alert-dismissible fade show" role="alert">
+    {{ message }}
+    <button type="button" class="btn-close" data-bs-dismiss="alert" aria-label="Schließen"></button>
+  </div>
+{% endfor %}
+
+{% if member.subscription_active %}
+<div class="card mb-4 border-primary">
+  <div class="card-header d-flex flex-wrap justify-content-between align-items-center gap-2">
+    <div>
+      <strong>Aufnahmen-Voll-Abo</strong>
+      <span class="badge text-bg-success ms-1">Aktiv</span>
+    </div>
+    {% if is_paying_subscriber %}
+      <div class="d-flex flex-wrap gap-2">
+        <a href="{{ url_for('member.subscription_bank') }}" class="btn btn-sm btn-outline-primary">
+          Kontoverbindung ändern
+        </a>
+        <a href="{{ url_for('member.subscription_cancel') }}" class="btn btn-sm btn-outline-secondary">
+          Abo zum Jahresende kündigen
+        </a>
+      </div>
+    {% endif %}
+  </div>
+  <div class="card-body">
+    <p class="mb-2">
+      Dein Voll-Abo ist aktiv – Du hast Zugriff auf das komplette Aufnahmen-Archiv inklusive aller künftigen Konzerte.
+    </p>
+    {% if member.subscription_pw %}
+    <div class="p-2 px-3 bg-light border rounded small mb-2 d-inline-flex flex-wrap align-items-center gap-3">
+      <span><strong>WebDAV-Zugang:</strong></span>
+      <span>Benutzername: <code class="user-select-all">m{{ member.id }}</code></span>
+      <span>Passwort: <code class="user-select-all">{{ member.subscription_pw }}</code></span>
+    </div>
+    {% endif %}
+    <p class="small text-muted mb-0">
+      Hinweise zur Einrichtung (z.&nbsp;B. Einbindung per WebDAV in Musik-Apps oder im Dateimanager) findest Du auf der
+      <a href="/member/wiki/recordings">Wiki-Seite zu den Aufnahmen</a>.
+    </p>
+  </div>
+</div>
+{% else %}
+<div class="card mb-4">
+  <div class="card-header fw-semibold">Bestellung &amp; Abonnement</div>
+  <div class="card-body">
+    <p class="mb-3">
+      Es können einzelne Konzertmitschnitte gekauft oder die gesamte Bibliothek als Abonnement bestellt werden.
+      Beim Voll-Abo sind neue Aufnahmen automatisch mit dabei, zudem steht die Komplettbibliothek per WebDAV zur Verfügung.
+      Weitere Informationen findest Du auf der <a href="/member/wiki/recordings">Wiki-Seite zu den Aufnahmen</a>.
+    </p>
+    <div class="d-flex flex-wrap gap-2">
+      {% if buyable_count > 0 %}
+        <a href="{{ url_for('member.recording_form') }}" class="btn btn-primary">
+          Einzelne Aufnahme kaufen ({{ recording_price }}&nbsp;€)
+        </a>
+      {% endif %}
+      <a href="{{ url_for('member.subscription_form') }}" class="btn btn-primary">
+        Aufnahmen-Abo bestellen (erstmalig {{ subscription_initial }}&nbsp;€, Folgejahre {{ subscription_annual }}&nbsp;€)
+      </a>
+    </div>
+  </div>
+</div>
+{% endif %}
+
+{% if catalog %}
+  {% if not member.subscription_active %}
+    <h2 class="mb-3">Deine Aufnahmen</h2>
+  {% endif %}
+
+  {% for rec in catalog %}
+  <div class="card mb-3">
+    <div class="card-header d-flex flex-wrap justify-content-between align-items-baseline gap-2 py-2">
+      <div>
+        <strong>{{ rec.title }}</strong>
+        {%- if rec.season %}
+          <span class="text-muted small">({{ rec.season }})</span>
+        {%- endif %}
+      </div>
+      {% if rec.has_metadata %}
+      <div class="small text-muted text-nowrap">
+        {%- if rec.recorded_at -%}
+          Erstellt: {{ rec.recorded_at.strftime("%d.%m.%Y") }}
+        {%- endif -%}
+        {%- if rec.track_count -%}
+          {%- if rec.recorded_at %} · {% endif -%}
+          {{ rec.track_count }}&nbsp;Titel
+        {%- endif -%}
+        {%- if rec.duration_label -%}
+          {%- if rec.recorded_at or rec.track_count %} · {% endif -%}
+          Gesamtdauer: <strong class="text-dark">{{ rec.duration_label }}</strong>
+        {%- endif -%}
+      </div>
+      {% endif %}
+    </div>
+    <div class="table-responsive">
+      <table class="table table-sm table-hover align-middle mb-0 small">
+        <thead class="table-light">
+          <tr>
+            <th style="width: 5.5rem;">Format</th>
+            <th>Einzeldateien</th>
+            <th>Komplett-Archiv (ZIP)</th>
+            <th class="text-end text-nowrap pe-4 soc-size-toggle-hdr"
+                role="button"
+                tabindex="0"
+                title="Klicken zum Umschalten auf exakte Byte-Angabe">
+              Größe (ZIP)
+            </th>
+            <th class="ps-3">SHA-256 (ZIP)</th>
+          </tr>
+        </thead>
+        <tbody>
+          {% for f in rec.formats %}
+          <tr>
+            <td><span class="badge text-bg-secondary">{{ f.label }}</span></td>
+            <td class="text-nowrap">
+              <a href="{{ url_for('member.recording_track_list', slug=rec.slug, fmt=f.fmt) }}">
+                {{ f.fmt }}-Dateiliste{% if f.track_count %} ({{ f.track_count }}){% endif %}
+              </a>
+            </td>
+            <td class="text-nowrap">
+              <a href="{{ url_for('member.recording_zip_download', archive_name=rec.slug ~ '_' ~ f.fmt) }}">
+                <code>{{ f.zip_name }}</code>
+              </a>
+            </td>
+            <td class="text-end text-nowrap pe-4">
+              {% if f.zip_size_label %}
+                <span class="soc-size-toggle"
+                      role="button"
+                      tabindex="0"
+                      data-human="{{ f.zip_size_label }}"
+                      data-bytes="{{ f.zip_size_bytes_label }}"
+                      title="Klicken zum Umschalten zwischen kompakter Größe und exakten Bytes">{{ f.zip_size_label }}</span>
+              {% else %}
+                –
+              {% endif %}
+            </td>
+            <td class="ps-3">
+              {% if f.zip_sha256 %}
+                <code class="text-muted user-select-all" style="font-size: 0.73rem;">{{ f.zip_sha256 }}</code>
+              {% else %}
+                <span class="text-muted">–</span>
+              {% endif %}
+            </td>
+          </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+  </div>
+  {% endfor %}
+{% elif member.subscription_active %}
+  <p class="text-muted mb-0">Aktuell sind noch keine Aufnahmen im Archiv hinterlegt.</p>
+{% endif %}
+{% endblock %}
+
+{% block scripts_extra %}
+<script>
+  (function () {
+    var showExactBytes = false;
+    function toggleSizeMode() {
+      showExactBytes = !showExactBytes;
+      document.querySelectorAll(".soc-size-toggle").forEach(function (el) {
+        el.textContent = showExactBytes ? el.getAttribute("data-bytes") : el.getAttribute("data-human");
+      });
+    }
+    document.addEventListener("click", function (ev) {
+      if (ev.target.closest(".soc-size-toggle, .soc-size-toggle-hdr")) {
+        toggleSizeMode();
+      }
+    });
+    document.addEventListener("keydown", function (ev) {
+      if ((ev.key === "Enter" || ev.key === " ") && ev.target.closest(".soc-size-toggle, .soc-size-toggle-hdr")) {
+        ev.preventDefault();
+        toggleSizeMode();
+      }
+    });
+  })();
+</script>
+{% endblock %}

@@ -53,6 +53,12 @@ def format_filesize(num_bytes: int) -> str:
     return f"{size / (1024 * 1024 * 1024):.2f}".replace(".", ",") + "\u00a0GB"
 
 
+def format_exact_bytes(num_bytes: int) -> str:
+    """Format exact integer byte size with thousands separators (e.g. '1.342.177 Bytes')."""
+    size = max(0, int(num_bytes))
+    return f"{size:,}".replace(",", ".") + "\u00a0Bytes"
+
+
 def is_safe_path_component(value: str) -> bool:
     return (
         bool(value)

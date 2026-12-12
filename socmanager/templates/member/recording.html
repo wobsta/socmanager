@@ -1,0 +1,142 @@
+{% extends "base.html" %}
+
+{% block title %}{{ title }} ({{ fmt_upper }}) – Aufnahmen – Schwäbischer Oratorienchor{% endblock %}
+
+{% block content %}
+<div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-3">
+  <a href="{{ url_for('member.recordings') }}" class="btn btn-sm btn-outline-secondary">
+    ← Zurück zu den Aufnahmen
+  </a>
+  <div class="btn-group btn-group-sm" role="group" aria-label="Audioformat wechseln">
+    {% for other_fmt in ("mp3", "flac", "wav") %}
+      <a href="{{ url_for('member.recording_track_list', slug=slug, fmt=other_fmt) }}"
+         class="btn {% if other_fmt == fmt %}btn-primary{% else %}btn-outline-secondary{% endif %}">
+        {{ other_fmt | upper }}
+      </a>
+    {% endfor %}
+  </div>
+</div>
+
+<h1 class="mb-1">{{ title }}</h1>
+<p class="text-muted small mb-3">
+  {% if season %}{{ season }} · {% endif %}
+  {{ fmt_upper }}-Dateiliste
+  {% if tracks %}({{ tracks | length }}&nbsp;Titel{% if total_duration_label %}, Gesamtdauer {{ total_duration_label }}{% endif %}){% endif %}
+</p>
+
+{% if tracks %}
+<div class="card">
+  <div class="table-responsive">
+    <table class="table table-sm table-hover align-middle mb-0 small">
+      <thead class="table-light">
+        <tr>
+          <th>Dateiname</th>
+          <th class="text-nowrap">Erstellt</th>
+          <th class="text-end text-nowrap">Dauer</th>
+          <th class="text-end text-nowrap pe-4 soc-size-toggle-hdr"
+              role="button"
+              tabindex="0"
+              title="Klicken zum Umschalten auf exakte Byte-Angabe">
+            Größe
+          </th>
+          <th class="ps-3">SHA-256</th>
+        </tr>
+      </thead>
+      <tbody>
+        {% for tr in tracks %}
+        <tr>
+          <td class="text-nowrap">
+            <a href="{{ url_for('member.recording_track_download', slug=slug, filename=tr.filename) }}">
+              {{ tr.filename }}
+            </a>
+          </td>
+          <td class="text-nowrap text-muted">
+            {{ tr.timestamp.strftime("%d.%m.%Y %H:%M:%S") if tr.timestamp else "–" }}
+          </td>
+          <td class="text-end text-nowrap">{{ tr.duration_label or "–" }}</td>
+          <td class="text-end text-nowrap pe-4">
+            {% if tr.size_label %}
+              <span class="soc-size-toggle"
+                    role="button"
+                    tabindex="0"
+                    data-human="{{ tr.size_label }}"
+                    data-bytes="{{ tr.size_bytes_label }}"
+                    title="Klicken zum Umschalten zwischen kompakter Größe und exakten Bytes">{{ tr.size_label }}</span>
+            {% else %}
+              –
+            {% endif %}
+          </td>
+          <td class="ps-3">
+            {% if tr.sha256 %}
+              <code class="text-muted user-select-all" style="font-size: 0.73rem;">{{ tr.sha256 }}</code>
+            {% else %}
+              <span class="text-muted">–</span>
+            {% endif %}
+          </td>
+        </tr>
+        {% endfor %}
+      </tbody>
+      <tfoot class="table-light">
+        <tr class="fw-semibold">
+          <td colspan="2" class="text-nowrap">
+            Komplett-Archiv:
+            <a href="{{ url_for('member.recording_zip_download', archive_name=slug ~ '_' ~ fmt) }}">
+              <code>{{ zip_name }}</code>
+            </a>
+          </td>
+          <td class="text-end text-nowrap">{{ total_duration_label or "–" }}</td>
+          <td class="text-end text-nowrap pe-4">
+            {% if zip_size_label %}
+              <span class="soc-size-toggle"
+                    role="button"
+                    tabindex="0"
+                    data-human="{{ zip_size_label }}"
+                    data-bytes="{{ zip_size_bytes_label }}"
+                    title="Klicken zum Umschalten zwischen kompakter Größe und exakten Bytes">{{ zip_size_label }}</span>
+            {% else %}
+              –
+            {% endif %}
+          </td>
+          <td class="ps-3">
+            {% if zip_sha256 %}
+              <code class="text-muted fw-normal user-select-all" style="font-size: 0.73rem;">{{ zip_sha256 }}</code>
+            {% else %}
+              <span class="text-muted fw-normal">–</span>
+            {% endif %}
+          </td>
+        </tr>
+      </tfoot>
+    </table>
+  </div>
+</div>
+{% else %}
+<div class="alert alert-secondary mb-0">
+  Für dieses Format sind aktuell keine Einzeldateien auf dem Server hinterlegt.
+</div>
+{% endif %}
+{% endblock %}
+
+{% block scripts_extra %}
+<script>
+  (function () {
+    var showExactBytes = false;
+    function toggleSizeMode() {
+      showExactBytes = !showExactBytes;
+      document.querySelectorAll(".soc-size-toggle").forEach(function (el) {
+        el.textContent = showExactBytes ? el.getAttribute("data-bytes") : el.getAttribute("data-human");
+      });
+    }
+    document.addEventListener("click", function (ev) {
+      if (ev.target.closest(".soc-size-toggle, .soc-size-toggle-hdr")) {
+        toggleSizeMode();
+      }
+    });
+    document.addEventListener("keydown", function (ev) {
+      if ((ev.key === "Enter" || ev.key === " ") && ev.target.closest(".soc-size-toggle, .soc-size-toggle-hdr")) {
+        ev.preventDefault();
+        toggleSizeMode();
+      }
+    });
+  })();
+</script>
+{% endblock %}
