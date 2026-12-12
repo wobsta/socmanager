@@ -128,6 +128,11 @@ class SepaExportForm(FlaskForm):
 
 
 class MarkPaidForm(FlaskForm):
+    collection_date = DateField(
+        "Fälligkeitsdatum (ReqdColltnDt)",
+        format="%Y-%m-%d",
+        validators=[DataRequired(message="Bitte Fälligkeitsdatum angeben.")],
+    )
     batch = HiddenField(
         validators=[
             DataRequired(),

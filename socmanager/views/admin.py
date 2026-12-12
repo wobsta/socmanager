@@ -355,7 +355,6 @@ def recordings_billing() -> str:
 
     renewals_form = GenerateRenewalsForm(billing_year=billing_year)
     sepa_form = SepaExportForm(collection_date=coll_date)
-    mark_paid_form = MarkPaidForm()
     cleanup_form = CleanupBankDataForm()
     today_stamp = datetime.date.today().strftime("%Y%m%d")
 
@@ -365,7 +364,6 @@ def recordings_billing() -> str:
         creditor=_get_creditor(),
         renewals_form=renewals_form,
         sepa_form=sepa_form,
-        mark_paid_form=mark_paid_form,
         cleanup_form=cleanup_form,
         collection_date=coll_date,
         today_stamp=today_stamp,
@@ -522,34 +520,49 @@ def recordings_sepa_xml() -> Response:
 def recordings_mark_paid() -> Response:
     form = MarkPaidForm()
     if not form.validate_on_submit():
-        flash("Ungültige Aktion beim Verbuchen der Lastschriften.", "danger")
+        flash(
+            "Bitte ein gültiges Fälligkeitsdatum und Lastschrift-Paket zum Verbuchen angeben.",
+            "danger",
+        )
         return redirect(url_for("admin.recordings_billing"))
 
     batch = form.batch.data
+    coll_date: datetime.date = form.collection_date.data
+    paid_at = datetime.datetime.combine(
+        coll_date, datetime.datetime.now().time()
+    )
     session = get_db()
     snapshot = _load_billing_snapshot(session, datetime.date.today().year)
-    now = datetime.datetime.now()
     marked = 0
 
     if batch == "frst":
         for item in snapshot.open_frst:
-            item.subscription.payed = now
+            item.subscription.payed = paid_at
             marked += 1
     elif batch == "rcur":
         for item in snapshot.open_rcur:
-            item.subscription.payed = now
+            item.subscription.payed = paid_at
             marked += 1
     elif batch == "recording":
         for item in snapshot.open_recordings:
-            item.recording.payed = now
+            item.recording.payed = paid_at
             marked += 1
 
     session.commit()
     if marked:
-        flash(f"{marked} Lastschrift-Position(en) als eingezogen markiert.", "success")
+        flash(
+            f"{marked} Lastschrift-Position(en) zum {coll_date.strftime('%d.%m.%Y')} "
+            "als eingezogen markiert.",
+            "success",
+        )
     else:
         flash("Keine offenen Positionen zum Markieren vorhanden.", "info")
-    return redirect(url_for("admin.recordings_billing"))
+    return redirect(
+        url_for(
+            "admin.recordings_billing",
+            collection_date=coll_date.isoformat(),
+        )
+    )
 
 
 @bp.route("/recordings/cleanup.html", methods=["POST"])

@@ -302,6 +302,7 @@ def test_admin_recordings_end_to_end_renewals_sepa_xml_prenotify_and_cleanup(
     assert ",00 €" not in overview_html
     assert ",00&nbsp;€" in overview_html
     assert "text-end text-nowrap" in overview_html
+    assert 'formaction="/member/admin/recordings/mark-paid.html"' in overview_html
     for secret_bank_str in (
         iban_johannes,
         iban_clara,
@@ -438,13 +439,32 @@ def test_admin_recordings_end_to_end_renewals_sepa_xml_prenotify_and_cleanup(
         == "50.00"
     )
 
-    # E) Mark batches paid
+    # E) Mark batches paid using the selected collection_date (not datetime.now()!)
+    # Missing collection_date is rejected without marking items paid
+    r_mp_missing = c.post(
+        "/member/admin/recordings/mark-paid.html",
+        data={"batch": "frst"},
+    )
+    assert r_mp_missing.status_code == 302
+    assert (
+        len(
+            db_session.scalars(
+                select(Subscription).where(Subscription.payed.is_(None))
+            ).all()
+        )
+        == 2
+    )
+
+    target_coll_date = datetime.date.today() + datetime.timedelta(days=5)
+    target_coll_str = target_coll_date.isoformat()
+    before_time = datetime.datetime.now().time()
     for batch_name in ("frst", "rcur", "recording"):
         r_mp = c.post(
             "/member/admin/recordings/mark-paid.html",
-            data={"batch": batch_name},
+            data={"batch": batch_name, "collection_date": target_coll_str},
         )
         assert r_mp.status_code == 302
+        assert f"collection_date={target_coll_str}" in r_mp.headers["Location"]
 
     open_subs_left = db_session.scalars(
         select(Subscription).where(Subscription.payed.is_(None))
@@ -455,20 +475,41 @@ def test_admin_recordings_end_to_end_renewals_sepa_xml_prenotify_and_cleanup(
     assert open_subs_left == []
     assert open_recs_left == []
 
+    clara_paid_sub = db_session.scalar(
+        select(Subscription).where(Subscription.member_id == clara.id)
+    )
+    clara_paid_rec = db_session.scalar(
+        select(Recording).where(
+            Recording.member_id == clara.id, Recording.tag_id == peri_tag.id
+        )
+    )
+    assert clara_paid_sub is not None
+    assert clara_paid_rec is not None
+    assert clara_paid_sub.payed is not None
+    assert clara_paid_rec.payed is not None
+    assert clara_paid_sub.payed.date() == target_coll_date
+    assert clara_paid_rec.payed.date() == target_coll_date
+    # Time component comes from current wall-clock time (not 00:00:00 unless midnight)
+    if before_time != datetime.time.min:
+        assert clara_paid_sub.payed.time() != datetime.time.min
+        assert clara_paid_rec.payed.time() != datetime.time.min
+
     # F) 14-day bank-data cleanup: wipes ONLY >14-day settled recordings & ended subscriptions!
     c.post("/member/admin/recordings/cleanup.html", data={"target": "recordings"})
     c.post("/member/admin/recordings/cleanup.html", data={"target": "subscriptions"})
 
     db_session.refresh(rec_old)
     db_session.refresh(rec_recent)
+    db_session.refresh(clara_paid_rec)
     db_session.refresh(miriam)
     db_session.refresh(johannes)
 
-    # >14d settled recording wiped to '', ownership row preserved; 3-day-old settled recording untouched!
+    # >14d settled recording wiped to '', ownership row preserved; recent/future-dated recordings untouched!
     assert rec_old.account_iban == ""
     assert rec_old.account_holder == ""
     assert rec_old.account_bic == ""
     assert rec_recent.account_iban == iban_settled_recent
+    assert clara_paid_rec.account_iban == iban_rec_open
 
     # Ended subscriber Miriam (>14d) wiped to None; active subscriber Johannes untouched!
     assert miriam.subscription_iban is None

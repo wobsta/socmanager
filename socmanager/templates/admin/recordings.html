@@ -136,14 +136,15 @@
         <code>subscription_frst_{{ today_stamp }}.xml</code> herunterladen
       </button>
       {% if snapshot.open_frst %}
-      <form action="{{ url_for('admin.recordings_mark_paid') }}"
-            method="post"
-            class="d-inline"
-            onsubmit="return confirm('{{ snapshot.open_frst | length }} Erst-Abo(s) als eingezogen markieren?');">
-        {{ mark_paid_form.csrf_token }}
-        <input type="hidden" name="batch" value="frst">
-        <button type="submit" class="btn btn-sm btn-outline-success">Als eingezogen markieren</button>
-      </form>
+      <button type="submit"
+              form="sepa-export-form"
+              formaction="{{ url_for('admin.recordings_mark_paid') }}"
+              name="batch"
+              value="frst"
+              class="btn btn-sm btn-outline-success"
+              onclick="return confirm('{{ snapshot.open_frst | length }} Erst-Abo(s) zum gewählten Fälligkeitsdatum als eingezogen markieren?');">
+        Als eingezogen markieren
+      </button>
       {% endif %}
     </div>
   </div>
@@ -192,14 +193,15 @@
         <code>subscription_rcur_{{ today_stamp }}.xml</code> herunterladen
       </button>
       {% if snapshot.open_rcur %}
-      <form action="{{ url_for('admin.recordings_mark_paid') }}"
-            method="post"
-            class="d-inline"
-            onsubmit="return confirm('{{ snapshot.open_rcur | length }} Folge-Abo(s) als eingezogen markieren?');">
-        {{ mark_paid_form.csrf_token }}
-        <input type="hidden" name="batch" value="rcur">
-        <button type="submit" class="btn btn-sm btn-outline-success">Als eingezogen markieren</button>
-      </form>
+      <button type="submit"
+              form="sepa-export-form"
+              formaction="{{ url_for('admin.recordings_mark_paid') }}"
+              name="batch"
+              value="rcur"
+              class="btn btn-sm btn-outline-success"
+              onclick="return confirm('{{ snapshot.open_rcur | length }} Folge-Abo(s) zum gewählten Fälligkeitsdatum als eingezogen markieren?');">
+        Als eingezogen markieren
+      </button>
       {% endif %}
     </div>
   </div>
@@ -298,14 +300,15 @@
         <code>recording_{{ today_stamp }}.xml</code> herunterladen
       </button>
       {% if snapshot.open_recordings %}
-      <form action="{{ url_for('admin.recordings_mark_paid') }}"
-            method="post"
-            class="d-inline"
-            onsubmit="return confirm('{{ snapshot.open_recordings | length }} Einzelkauf-Position(en) als eingezogen markieren?');">
-        {{ mark_paid_form.csrf_token }}
-        <input type="hidden" name="batch" value="recording">
-        <button type="submit" class="btn btn-sm btn-outline-success">Als eingezogen markieren</button>
-      </form>
+      <button type="submit"
+              form="sepa-export-form"
+              formaction="{{ url_for('admin.recordings_mark_paid') }}"
+              name="batch"
+              value="recording"
+              class="btn btn-sm btn-outline-success"
+              onclick="return confirm('{{ snapshot.open_recordings | length }} Einzelkauf-Position(en) zum gewählten Fälligkeitsdatum als eingezogen markieren?');">
+        Als eingezogen markieren
+      </button>
       {% endif %}
     </div>
   </div>
