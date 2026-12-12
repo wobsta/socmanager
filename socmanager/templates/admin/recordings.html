@@ -20,7 +20,7 @@
 {# --- Step 1: Generate annual renewal rows for existing subscribers --- #}
 <section class="card mb-4">
   <div class="card-header fw-semibold d-flex flex-wrap justify-content-between align-items-center gap-2">
-    <span>1. Jahresbeiträge ({{ annual_amount }} €) für Bestands-Abos erzeugen</span>
+    <span>1. Jahresbeiträge ({{ annual_amount }}&nbsp;€) für Bestands-Abos erzeugen</span>
     <span class="badge {% if snapshot.eligible_renewals %}text-bg-warning{% else %}text-bg-success{% endif %}">
       {% if snapshot.eligible_renewals %}
         {{ snapshot.eligible_renewals | length }} Bestands-Abo(s) für {{ snapshot.billing_year }} offen
@@ -31,7 +31,7 @@
   </div>
   <div class="card-body">
     <p class="mb-3 small text-muted">
-      Legt für alle aktiven Abonnenten mit Abo-Beginn vor dem Abrechnungsjahr, die noch keinen offenen oder im Abrechnungsjahr erzeugten Beitrag haben, jeweils eine Folge-Lastschrift über <strong>{{ annual_amount }} €</strong> an.
+      Legt für alle aktiven Abonnenten mit Abo-Beginn vor dem Abrechnungsjahr, die noch keinen offenen oder im Abrechnungsjahr erzeugten Beitrag haben, jeweils eine Folge-Lastschrift über <strong>{{ annual_amount }}&nbsp;€</strong> an.
     </p>
     <form action="{{ url_for('admin.recordings_generate_renewals') }}" method="post" class="row g-2 align-items-end">
       {{ renewals_form.hidden_tag() }}
@@ -45,7 +45,7 @@
         <button type="submit"
                 class="btn btn-sm btn-primary"
                 {% if not snapshot.eligible_renewals %}disabled{% endif %}>
-          Jahresbeiträge ({{ annual_amount }} €) für {{ snapshot.billing_year }} anlegen
+          Jahresbeiträge ({{ annual_amount }}&nbsp;€) für {{ snapshot.billing_year }} anlegen
           {% if snapshot.eligible_renewals %}({{ snapshot.eligible_renewals | length }}){% endif %}
         </button>
       </div>
@@ -63,16 +63,16 @@
               <th>Mandat</th>
               <th>Mitglied</th>
               <th>Abo-Beginn (DtOfSgntr)</th>
-              <th class="text-end">Betrag</th>
+              <th class="text-end text-nowrap">Betrag</th>
             </tr>
           </thead>
           <tbody>
             {% for sub_member, sig_date in snapshot.eligible_renewals %}
             <tr>
-              <td><code>m{{ sub_member.id }}-abo</code></td>
+              <td class="text-nowrap"><code>m{{ sub_member.id }}-abo</code></td>
               <td>{{ sub_member.lastname }}, {{ sub_member.firstname }}</td>
-              <td>{{ sig_date.strftime("%d.%m.%Y") }}</td>
-              <td class="text-end">{{ annual_amount }},00 €</td>
+              <td class="text-nowrap">{{ sig_date.strftime("%d.%m.%Y") }}</td>
+              <td class="text-end text-nowrap">{{ annual_amount }},00&nbsp;€</td>
             </tr>
             {% endfor %}
           </tbody>
@@ -93,7 +93,7 @@
   <div class="card-header fw-semibold d-flex flex-wrap justify-content-between align-items-center gap-2">
     <span>2. SEPA-Lastschriftdateien (<code>pain.008.003.02</code>) &amp; Vorabankündigung</span>
     <span class="badge text-bg-primary">
-      {{ total_open_count }} offene Position(en) · {{ sum_frst + sum_rcur + sum_rec }},00 € gesamt
+      {{ total_open_count }} offene Position(en) · {{ sum_frst + sum_rcur + sum_rec }},00&nbsp;€ gesamt
     </span>
   </div>
   <div class="card-body">
@@ -124,7 +124,7 @@
   <div class="card-header d-flex flex-wrap justify-content-between align-items-center gap-2">
     <div>
       <strong>Erst-Abos (<code>FRST</code> · <code>soc cd abo frst</code>)</strong>
-      <span class="badge text-bg-secondary ms-1">{{ snapshot.open_frst | length }} · {{ sum_frst }},00 €</span>
+      <span class="badge text-bg-secondary ms-1">{{ snapshot.open_frst | length }} · {{ sum_frst }},00&nbsp;€</span>
     </div>
     <div class="d-flex flex-wrap gap-2">
       <button type="submit"
@@ -155,16 +155,16 @@
           <th>Mandat / EndToEndId</th>
           <th>Mitglied</th>
           <th>DtOfSgntr</th>
-          <th class="text-end">Betrag</th>
+          <th class="text-end text-nowrap">Betrag</th>
         </tr>
       </thead>
       <tbody>
         {% for item in snapshot.open_frst %}
         <tr>
-          <td><code>{{ item.mandate_id }}</code></td>
+          <td class="text-nowrap"><code>{{ item.mandate_id }}</code></td>
           <td>{{ item.member.lastname }}, {{ item.member.firstname }}</td>
-          <td>{{ item.signature_date.strftime("%Y-%m-%d") }}</td>
-          <td class="text-end fw-semibold">{{ item.subscription.amount }},00 €</td>
+          <td class="text-nowrap">{{ item.signature_date.strftime("%Y-%m-%d") }}</td>
+          <td class="text-end text-nowrap fw-semibold">{{ item.subscription.amount }},00&nbsp;€</td>
         </tr>
         {% endfor %}
       </tbody>
@@ -180,7 +180,7 @@
   <div class="card-header d-flex flex-wrap justify-content-between align-items-center gap-2">
     <div>
       <strong>Folge-Abos (<code>RCUR</code> · <code>soc cd abo rcur</code>)</strong>
-      <span class="badge text-bg-secondary ms-1">{{ snapshot.open_rcur | length }} · {{ sum_rcur }},00 €</span>
+      <span class="badge text-bg-secondary ms-1">{{ snapshot.open_rcur | length }} · {{ sum_rcur }},00&nbsp;€</span>
     </div>
     <div class="d-flex flex-wrap gap-2">
       <button type="submit"
@@ -212,17 +212,17 @@
           <th>Mitglied</th>
           <th>Urspr. Mandat (DtOfSgntr)</th>
           <th>Angelegt</th>
-          <th class="text-end">Betrag</th>
+          <th class="text-end text-nowrap">Betrag</th>
         </tr>
       </thead>
       <tbody>
         {% for item in snapshot.open_rcur %}
         <tr>
-          <td><code>{{ item.mandate_id }}</code></td>
+          <td class="text-nowrap"><code>{{ item.mandate_id }}</code></td>
           <td>{{ item.member.lastname }}, {{ item.member.firstname }}</td>
-          <td>{{ item.signature_date.strftime("%Y-%m-%d") }}</td>
-          <td>{{ item.subscription.created.strftime("%Y-%m-%d") }}</td>
-          <td class="text-end fw-semibold">{{ item.subscription.amount }},00 €</td>
+          <td class="text-nowrap">{{ item.signature_date.strftime("%Y-%m-%d") }}</td>
+          <td class="text-nowrap">{{ item.subscription.created.strftime("%Y-%m-%d") }}</td>
+          <td class="text-end text-nowrap fw-semibold">{{ item.subscription.amount }},00&nbsp;€</td>
         </tr>
         {% endfor %}
       </tbody>
@@ -286,7 +286,7 @@
   <div class="card-header d-flex flex-wrap justify-content-between align-items-center gap-2">
     <div>
       <strong>Einzelkäufe Aufnahmen (<code>OOFF</code> · <code>soc cd</code>)</strong>
-      <span class="badge text-bg-secondary ms-1">{{ snapshot.open_recordings | length }} · {{ sum_rec }},00 €</span>
+      <span class="badge text-bg-secondary ms-1">{{ snapshot.open_recordings | length }} · {{ sum_rec }},00&nbsp;€</span>
     </div>
     <div class="d-flex flex-wrap gap-2">
       <button type="submit"
@@ -318,17 +318,17 @@
           <th>Mitglied</th>
           <th>Aufnahme</th>
           <th>DtOfSgntr</th>
-          <th class="text-end">Betrag</th>
+          <th class="text-end text-nowrap">Betrag</th>
         </tr>
       </thead>
       <tbody>
         {% for item in snapshot.open_recordings %}
         <tr>
-          <td><code>{{ item.mandate_id }}</code></td>
+          <td class="text-nowrap"><code>{{ item.mandate_id }}</code></td>
           <td>{{ item.member.lastname }}, {{ item.member.firstname }}</td>
           <td>{{ item.title }}</td>
-          <td>{{ item.signature_date.strftime("%Y-%m-%d") }}</td>
-          <td class="text-end fw-semibold">{{ item.recording.amount }},00 €</td>
+          <td class="text-nowrap">{{ item.signature_date.strftime("%Y-%m-%d") }}</td>
+          <td class="text-end text-nowrap fw-semibold">{{ item.recording.amount }},00&nbsp;€</td>
         </tr>
         {% endfor %}
       </tbody>
@@ -403,16 +403,16 @@
                 <th>Mitglied</th>
                 <th>Angelegt</th>
                 <th>Eingezogen</th>
-                <th class="text-end">Betrag</th>
+                <th class="text-end text-nowrap">Betrag</th>
               </tr>
             </thead>
             <tbody>
               {% for sub in snapshot.recent_paid_subs %}
               <tr>
                 <td>{{ sub.member.lastname }}, {{ sub.member.firstname }} (<code>m{{ sub.member_id }}</code>)</td>
-                <td>{{ sub.created.strftime("%Y-%m-%d") }}</td>
-                <td>{{ sub.payed.strftime("%Y-%m-%d") if sub.payed else "–" }}</td>
-                <td class="text-end">{{ sub.amount }},00 €</td>
+                <td class="text-nowrap">{{ sub.created.strftime("%Y-%m-%d") }}</td>
+                <td class="text-nowrap">{{ sub.payed.strftime("%Y-%m-%d") if sub.payed else "–" }}</td>
+                <td class="text-end text-nowrap">{{ sub.amount }},00&nbsp;€</td>
               </tr>
               {% else %}
               <tr><td colspan="4" class="text-muted">Noch keine abgerechneten Abo-Beiträge.</td></tr>
@@ -432,7 +432,7 @@
                 <th>Mitglied</th>
                 <th>Aufnahme</th>
                 <th>Eingezogen</th>
-                <th class="text-end">Betrag</th>
+                <th class="text-end text-nowrap">Betrag</th>
               </tr>
             </thead>
             <tbody>
@@ -440,8 +440,8 @@
               <tr>
                 <td>{{ rec.member.lastname }}, {{ rec.member.firstname }} (<code>m{{ rec.member_id }}</code>)</td>
                 <td><code>{{ rec.tag.name.lower() }}</code></td>
-                <td>{{ rec.payed.strftime("%Y-%m-%d") if rec.payed else "–" }}</td>
-                <td class="text-end">{{ rec.amount }},00 €</td>
+                <td class="text-nowrap">{{ rec.payed.strftime("%Y-%m-%d") if rec.payed else "–" }}</td>
+                <td class="text-end text-nowrap">{{ rec.amount }},00&nbsp;€</td>
               </tr>
               {% else %}
               <tr><td colspan="4" class="text-muted">Noch keine abgerechneten Einzelkäufe.</td></tr>
