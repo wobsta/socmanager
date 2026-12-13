@@ -34,9 +34,9 @@
 
 <div class="d-flex gap-2">
   <a id="scan-back-btn"
-     href="{{ url_for('admin.tags_list') }}"
+     href="{{ back_url | default(url_for('admin.tags_list')) }}"
      class="btn btn-outline-secondary">
-    ← Zurück zur Tag-Übersicht
+    {{ back_label | default("← Zurück zur Tag-Übersicht") }}
   </a>
 </div>
 

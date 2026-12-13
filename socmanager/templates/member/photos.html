@@ -1,0 +1,62 @@
+{% extends "base.html" %}
+
+{% block title %}Fotoalben – Schwäbischer Oratorienchor{% endblock %}
+
+{% block content %}
+<div class="d-flex flex-wrap justify-content-between align-items-baseline gap-2 mb-3">
+  <h1 class="mb-0">Fotoalben</h1>
+  {% if albums %}
+    <span class="badge text-bg-secondary">
+      {{ albums | length }}&nbsp;{{ "Album" if albums | length == 1 else "Alben" }}
+    </span>
+  {% endif %}
+</div>
+
+{% if albums %}
+  {% for alb in albums %}
+  <div class="card mb-3">
+    <div class="card-body py-3">
+      <div class="d-flex flex-wrap justify-content-between align-items-center gap-2">
+        <div>
+          <div class="fw-bold">
+            <a href="{{ url_for('member.photos_album', tag_name=alb.tag.name) }}" class="text-decoration-none">
+              {{ alb.title }}
+            </a>
+            {% if alb.season %}
+              <span class="text-muted fw-normal small">({{ alb.season }})</span>
+            {% endif %}
+          </div>
+          <div class="small text-muted mt-1">
+            {{ alb.photo_count }}&nbsp;{{ "Foto" if alb.photo_count == 1 else "Fotos" }}
+            {% if alb.page_count > 1 %}
+              auf {{ alb.page_count }}&nbsp;Seiten
+            {% endif %}
+            {% if alb.photographer %}
+              · Fotos von {{ alb.photographer }}
+            {% endif %}
+          </div>
+        </div>
+        <a href="{{ url_for('member.photos_album', tag_name=alb.tag.name) }}"
+           class="btn btn-sm btn-outline-primary text-nowrap">
+          Album öffnen →
+        </a>
+      </div>
+
+      {% if alb.labeled_photos %}
+      <div class="mt-2 pt-2 border-top small">
+        <span class="text-muted fw-semibold">
+          Who-is-Who ({{ alb.labeled_photos | length }}&nbsp;{{ "beschriftetes Foto" if alb.labeled_photos | length == 1 else "beschriftete Fotos" }}):
+        </span>
+        {% for lp in alb.labeled_photos %}
+          <a href="{{ url_for('member.photos_album', tag_name=alb.tag.name, photo=lp.name) }}"
+             class="ms-1 text-nowrap">{{ lp.name }}</a>{% if not loop.last %},{% endif %}
+        {% endfor %}
+      </div>
+      {% endif %}
+    </div>
+  </div>
+  {% endfor %}
+{% else %}
+  <p class="text-muted mb-0">Aktuell sind noch keine Fotoalben freigeschaltet.</p>
+{% endif %}
+{% endblock %}

@@ -14,6 +14,7 @@ from flask import (
     abort,
     current_app,
     flash,
+    jsonify,
     redirect,
     render_template,
     request,
@@ -37,6 +38,11 @@ from ..forms import (
     parse_coord_decimal,
 )
 from ..helpers import passwd as passwd_helper
+from ..helpers.photos import (
+    compute_max_zoom,
+    has_tile_pyramid,
+    scale_legacy_label_to_full_pixels,
+)
 from ..helpers.recordings import (
     AUDIO_MIMETYPES,
     format_duration,
@@ -58,6 +64,8 @@ from ..models import (
     Instance,
     Member,
     Message,
+    Photo,
+    PhotoLabel,
     Recording,
     RecordingFile,
     Subscription,
@@ -68,6 +76,7 @@ from ..password import hash_password_for_storage, verify_password
 bp = Blueprint("member", __name__, url_prefix="/member")
 
 CIRCULARS_PER_PAGE = 20
+PHOTOS_PER_PAGE = 20
 
 ATTACHMENT_TYPE_INFO: dict[str, tuple[str, str]] = {
     "application/pdf": ("PDF-Dokument", "pdf"),
@@ -1154,11 +1163,407 @@ def subscription_cancel():
     )
 
 
+def _get_photo_album_tag_or_404(session, tag_name: str) -> Tag:
+    tag = session.scalar(
+        select(Tag)
+        .join(Instance, Tag.instance_id == Instance.id)
+        .where(
+            Instance.name == current_app.config["INSTANCE_NAME"],
+            Tag.name == tag_name,
+        )
+    )
+    if tag is None:
+        abort(404)
+    return tag
+
+
+@bp.route("/photos")
+@bp.route("/photos/")
+@login_required
+def photos_redirect() -> Response:
+    return redirect(url_for("member.photos"))
+
+
 @bp.route("/photos.html")
 @login_required
-def photos_placeholder() -> str:
+def photos() -> str:
+    session = get_db()
+
+    photo_counts = dict(
+        session.execute(
+            select(Photo.tag_id, func.count(Photo.id))
+            .join(Tag, Photo.tag_id == Tag.id)
+            .join(Instance, Tag.instance_id == Instance.id)
+            .where(Instance.name == current_app.config["INSTANCE_NAME"])
+            .group_by(Photo.tag_id)
+        ).all()
+    )
+    if not photo_counts:
+        return render_template("member/photos.html", albums=[])
+
+    tag_id_list = list(photo_counts.keys())
+    tags = session.scalars(
+        select(Tag)
+        .where(Tag.id.in_(tag_id_list))
+        .order_by(desc(Tag.id))
+    ).all()
+
+    legacy_rows = session.execute(
+        select(Photo.tag_id, Photo.name, func.count(PhotoLabel.id))
+        .join(PhotoLabel, PhotoLabel.photo_id == Photo.id)
+        .where(Photo.tag_id.in_(tag_id_list))
+        .group_by(Photo.tag_id, Photo.name)
+        .order_by(Photo.name)
+    ).all()
+
+    labeled_by_tag: dict[int, list[dict[str, int | str]]] = {}
+    for t_id, p_name, cnt in legacy_rows:
+        labeled_by_tag.setdefault(int(t_id), []).append(
+            {"name": p_name, "label_count": int(cnt)}
+        )
+
+    albums = []
+    for t in tags:
+        cnt = int(photo_counts.get(t.id, 0))
+        work_title, season_label = _split_tag_description(t)
+        albums.append(
+            {
+                "tag": t,
+                "title": work_title,
+                "season": season_label,
+                "photographer": (t.photographer or "").strip(),
+                "photo_count": cnt,
+                "page_count": max(1, (cnt + PHOTOS_PER_PAGE - 1) // PHOTOS_PER_PAGE),
+                "labeled_photos": labeled_by_tag.get(t.id, []),
+            }
+        )
+
+    return render_template("member/photos.html", albums=albums)
+
+
+@bp.route("/photos/<tag_name>/")
+@bp.route("/photos/<tag_name>/index.html")
+@login_required
+def photos_album(tag_name: str) -> str:
+    session = get_db()
+    tag = _get_photo_album_tag_or_404(session, tag_name)
+    work_title, season_label = _split_tag_description(tag)
+    photo_param = request.args.get("photo")
+
+    if photo_param:
+        photo_names = list(
+            session.scalars(
+                select(Photo.name)
+                .where(Photo.tag_id == tag.id)
+                .order_by(Photo.name)
+            ).all()
+        )
+        try:
+            target_idx = photo_names.index(photo_param)
+        except ValueError:
+            abort(404)
+
+        photo = session.scalar(
+            select(Photo)
+            .options(selectinload(Photo.labels))
+            .where(Photo.tag_id == tag.id, Photo.name == photo_param)
+        )
+        if photo is None:
+            abort(404)
+
+        prev_photo = (
+            {"name": photo_names[target_idx - 1]} if target_idx > 0 else None
+        )
+        next_photo = (
+            {"name": photo_names[target_idx + 1]}
+            if target_idx + 1 < len(photo_names)
+            else None
+        )
+        return_page = (target_idx // PHOTOS_PER_PAGE) + 1
+
+        tile_root = Path(current_app.config["TILE_PATH"])
+        tile_size = int(current_app.config["TILE_SIZE"])
+        tiles_ready = has_tile_pyramid(tile_root, photo.hash)
+        max_zoom = compute_max_zoom(photo.width, photo.height, tile_size)
+
+        scaled_labels = [
+            scale_legacy_label_to_full_pixels(photo, lbl)
+            for lbl in sorted(
+                photo.labels, key=lambda l: (l.left, l.top, l.id)
+            )
+        ]
+        size_label = format_filesize(photo.size)
+        size_bytes_label = format_exact_bytes(photo.size)
+        tile_url_tpl = (
+            url_for(
+                "member.photo_tile",
+                tag_name=tag.name,
+                photo_hash=photo.hash,
+                z=999991,
+                x=999992,
+                y=999993,
+            )
+            .replace("999991", "{z}")
+            .replace("999992", "{x}")
+            .replace("999993", "{y}")
+        )
+        viewer_payload = {
+            "name": photo.name,
+            "title": work_title,
+            "season": season_label or "",
+            "photographer": tag.photographer or "",
+            "photoIndex": target_idx + 1,
+            "totalPhotos": len(photo_names),
+            "width": photo.width,
+            "height": photo.height,
+            "tileSize": tile_size,
+            "maxZoom": max_zoom,
+            "tilesReady": tiles_ready,
+            "tileUrlTemplate": tile_url_tpl,
+            "fallbackUrl": url_for(
+                "member.photo_file", tag_name=tag.name, photo_name=photo.name
+            ),
+            "downloadUrl": url_for(
+                "member.photo_file",
+                tag_name=tag.name,
+                photo_name=photo.name,
+                download=1,
+            ),
+            "albumBackUrl": url_for(
+                "member.photos_album",
+                tag_name=tag.name,
+                page=return_page if return_page > 1 else None,
+            ),
+            "selfUrl": url_for(
+                "member.photos_album", tag_name=tag.name, photo=photo.name
+            ),
+            "prevPhoto": (
+                {
+                    "name": prev_photo["name"],
+                    "url": url_for(
+                        "member.photos_album",
+                        tag_name=tag.name,
+                        photo=prev_photo["name"],
+                    ),
+                }
+                if prev_photo
+                else None
+            ),
+            "nextPhoto": (
+                {
+                    "name": next_photo["name"],
+                    "url": url_for(
+                        "member.photos_album",
+                        tag_name=tag.name,
+                        photo=next_photo["name"],
+                    ),
+                }
+                if next_photo
+                else None
+            ),
+            "sizeLabel": size_label,
+            "sizeBytesLabel": size_bytes_label,
+            "labels": scaled_labels,
+        }
+        if request.args.get("json") == "1":
+            return jsonify(viewer_payload)
+
+        return render_template(
+            "member/photo.html",
+            tag=tag,
+            title=work_title,
+            season=season_label,
+            photo=photo,
+            photo_index=target_idx + 1,
+            total_photos=len(photo_names),
+            prev_photo=prev_photo,
+            next_photo=next_photo,
+            return_page=return_page,
+            tiles_ready=tiles_ready,
+            tile_size=tile_size,
+            max_zoom=max_zoom,
+            size_label=size_label,
+            size_bytes_label=size_bytes_label,
+            scaled_labels=scaled_labels,
+            viewer_payload=viewer_payload,
+        )
+
+    total_count = (
+        session.scalar(
+            select(func.count(Photo.id)).where(Photo.tag_id == tag.id)
+        )
+        or 0
+    )
+    if total_count == 0:
+        abort(404)
+
+    total_pages = max(1, (total_count + PHOTOS_PER_PAGE - 1) // PHOTOS_PER_PAGE)
+    raw_page = request.args.get("page", 1, type=int)
+    page = 1 if raw_page is None or raw_page < 1 else min(raw_page, total_pages)
+
+    page_photos = session.scalars(
+        select(Photo)
+        .where(Photo.tag_id == tag.id)
+        .order_by(Photo.name)
+        .limit(PHOTOS_PER_PAGE)
+        .offset((page - 1) * PHOTOS_PER_PAGE)
+    ).all()
+
+    p_ids = [p.id for p in page_photos]
+    legacy_counts = (
+        dict(
+            session.execute(
+                select(PhotoLabel.photo_id, func.count(PhotoLabel.id))
+                .where(PhotoLabel.photo_id.in_(p_ids))
+                .group_by(PhotoLabel.photo_id)
+            ).all()
+        )
+        if p_ids
+        else {}
+    )
+
+    items = [
+        {
+            "photo": p,
+            "label_count": int(legacy_counts.get(p.id, 0)),
+            "size_label": format_filesize(p.size),
+        }
+        for p in page_photos
+    ]
+    start_idx = (page - 1) * PHOTOS_PER_PAGE + 1
+    end_idx = min(page * PHOTOS_PER_PAGE, total_count)
+
     return render_template(
-        "member/placeholder.html",
-        page_title="Fotoalben",
-        heading="Fotoalben & Who-is-Who",
+        "member/album.html",
+        tag=tag,
+        title=work_title,
+        season=season_label,
+        items=items,
+        page=page,
+        total_pages=total_pages,
+        total_count=total_count,
+        start_idx=start_idx,
+        end_idx=end_idx,
+        page_window=_pagination_window(page, total_pages),
+    )
+
+
+@bp.route("/photos/<tag_name>/tiles/<photo_hash>/<int:z>/<int:x>_<int:y>.jpg")
+@login_required
+def photo_tile(tag_name: str, photo_hash: str, z: int, x: int, y: int):
+    if not is_safe_path_component(photo_hash):
+        abort(404)
+    session = get_db()
+    photo_id = session.scalar(
+        select(Photo.id)
+        .join(Tag, Photo.tag_id == Tag.id)
+        .join(Instance, Tag.instance_id == Instance.id)
+        .where(
+            Instance.name == current_app.config["INSTANCE_NAME"],
+            Tag.name == tag_name,
+            Photo.hash == photo_hash,
+        )
+    )
+    if photo_id is None:
+        abort(404)
+
+    tile_file = (
+        Path(current_app.config["TILE_PATH"])
+        / photo_hash
+        / str(z)
+        / f"{x}_{y}.jpg"
+    )
+    if not tile_file.is_file():
+        abort(404)
+
+    return send_file(
+        tile_file,
+        mimetype="image/jpeg",
+        conditional=True,
+        max_age=31536000,
+    )
+
+
+@bp.route("/photos/<tag_name>/<photo_name>")
+@login_required
+def photo_file(tag_name: str, photo_name: str):
+    if not is_safe_path_component(photo_name):
+        abort(404)
+    session = get_db()
+    photo = session.scalar(
+        select(Photo)
+        .join(Tag, Photo.tag_id == Tag.id)
+        .join(Instance, Tag.instance_id == Instance.id)
+        .options(selectinload(Photo.tag))
+        .where(
+            Instance.name == current_app.config["INSTANCE_NAME"],
+            Tag.name == tag_name,
+            Photo.name == photo_name,
+        )
+    )
+    if photo is None:
+        abort(404)
+
+    variant = request.args.get("type", "")
+    if variant == "thumb":
+        tile0 = (
+            Path(current_app.config["TILE_PATH"])
+            / photo.hash
+            / "0"
+            / "0_0.jpg"
+        )
+        if tile0.is_file():
+            return send_file(
+                tile0,
+                mimetype="image/jpeg",
+                conditional=True,
+                etag=f"tile0-{photo.hash}",
+                max_age=86400,
+            )
+        target = Path(current_app.config["THUMB_PATH"]) / f"{photo.hash}.jpg"
+        if not target.is_file():
+            abort(404)
+        return send_file(
+            target,
+            mimetype="image/jpeg",
+            conditional=True,
+            etag=f"thumb-{photo.hash}",
+            max_age=86400,
+        )
+
+    if variant == "mid":
+        target = Path(current_app.config["MID_PATH"]) / f"{photo.hash}.jpg"
+        if not target.is_file():
+            abort(404)
+        return send_file(
+            target,
+            mimetype="image/jpeg",
+            conditional=True,
+            etag=f"mid-{photo.hash}",
+            max_age=86400,
+        )
+
+    if variant != "":
+        abort(404)
+
+    raw_photopath = (photo.tag.photopath or "").strip()
+    if not raw_photopath:
+        abort(404)
+    orig_file = Path(raw_photopath) / photo.name
+    if not orig_file.is_file():
+        abort(404)
+
+    mime = (
+        "image/png"
+        if orig_file.suffix.lower() == ".png"
+        else "image/jpeg"
+    )
+    as_attachment = request.args.get("download") == "1"
+    return send_file(
+        orig_file,
+        mimetype=mime,
+        as_attachment=as_attachment,
+        download_name=photo.name if as_attachment else None,
+        conditional=True,
+        etag=f"orig-{photo.hash}",
     )

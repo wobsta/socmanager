@@ -25,6 +25,7 @@ from sqlalchemy.orm import Session, selectinload
 from ..auth import admin_required
 from ..db import get_db, get_engine
 from ..forms import (
+    AdminPhotoScanForm,
     AdminRecordingScanForm,
     AdminTagDeleteForm,
     AdminTagForm,
@@ -34,7 +35,11 @@ from ..forms import (
     SendPrenotifyForm,
     SepaExportForm,
 )
-from ..helpers.recordings import is_safe_path_component, scan_tag_recording
+from ..helpers.photos import scan_tag_photos
+from ..helpers.recordings import (
+    is_safe_path_component,
+    scan_tag_recording,
+)
 from ..helpers.sepa import (
     SepaCreditor,
     SepaDirectDebitTx,
@@ -858,7 +863,11 @@ def tag_new():
     photopaths, rec_suggestions = _list_directory_suggestions()
 
     if request.method == "GET":
-        form = AdminTagForm(visible=True, rescan_recording=True)
+        form = AdminTagForm(
+            visible=True,
+            rescan_recording=True,
+            rescan_photos=True,
+        )
     else:
         form = AdminTagForm()
 
@@ -901,6 +910,10 @@ def tag_new():
                 return redirect(
                     url_for("admin.tag_scan_page", tag_id=new_tag.id)
                 )
+            if new_tag.photopath:
+                return redirect(
+                    url_for("admin.tag_photo_scan_page", tag_id=new_tag.id)
+                )
             flash(f"Tag „{new_tag.name}“ wurde angelegt.", "success")
             return redirect(url_for("admin.tags_list"))
 
@@ -911,6 +924,7 @@ def tag_new():
         is_new=True,
         rec_file_count=0,
         rec_bad_count=0,
+        photo_count=0,
         photopaths=photopaths,
         rec_suggestions=rec_suggestions,
     )
@@ -933,11 +947,18 @@ def tag_edit(tag_id: int):
     ).one()
     rec_file_count = int(stat_row.total or 0)
     rec_bad_count = int(stat_row.bad or 0)
+    photo_count = int(
+        session.scalar(
+            select(func.count(Photo.id)).where(Photo.tag_id == tag.id)
+        )
+        or 0
+    )
 
     if request.method == "GET":
         needs_auto_scan = bool(tag.recording) and (
             rec_file_count == 0 or rec_bad_count > 0
         )
+        needs_photo_scan = bool(tag.photopath) and photo_count == 0
         form = AdminTagForm(
             name=tag.name,
             description=tag.description or "",
@@ -949,6 +970,7 @@ def tag_edit(tag_id: int):
             ticketmap_latexname=tag.ticketmap_latexname or "",
             recording=tag.recording or "",
             rescan_recording=needs_auto_scan,
+            rescan_photos=needs_photo_scan,
         )
     else:
         form = AdminTagForm()
@@ -975,6 +997,7 @@ def tag_edit(tag_id: int):
 
         if ok:
             old_recording = tag.recording
+            old_photopath = tag.photopath
             if not tag.is_system_tag:
                 tag.name = desired_name
             tag.description = _clean_optional(form.description.data)
@@ -1006,6 +1029,16 @@ def tag_edit(tag_id: int):
             if should_scan:
                 return redirect(url_for("admin.tag_scan_page", tag_id=tag.id))
 
+            should_scan_photos = bool(tag.photopath) and (
+                bool(form.rescan_photos.data)
+                or tag.photopath != old_photopath
+                or photo_count == 0
+            )
+            if should_scan_photos:
+                return redirect(
+                    url_for("admin.tag_photo_scan_page", tag_id=tag.id)
+                )
+
             flash(f"Tag „{tag.name}“ wurde gespeichert.", "success")
             return redirect(url_for("admin.tags_list"))
 
@@ -1016,6 +1049,7 @@ def tag_edit(tag_id: int):
         is_new=False,
         rec_file_count=rec_file_count,
         rec_bad_count=rec_bad_count,
+        photo_count=photo_count,
         photopaths=photopaths,
         rec_suggestions=rec_suggestions,
     )
@@ -1289,6 +1323,66 @@ def links_placeholder() -> str:
         page_title="Links",
         heading="Persönliche Zugangslinks (Magic Links)",
     )
+
+
+@bp.route("/tag/<int:tag_id>/scan-photos.html")
+@admin_required
+def tag_photo_scan_page(tag_id: int) -> str:
+    session = get_db()
+    tag = _get_admin_tag_or_404(session, tag_id)
+    form = AdminPhotoScanForm()
+    return render_template(
+        "admin/tag_scan.html",
+        form=form,
+        heading=f"Fotos einlesen: {tag.name}",
+        subtitle=tag.photopath or "",
+        post_url=url_for("admin.tag_photo_scan_stream", tag_id=tag.id),
+    )
+
+
+@bp.route("/tag/<int:tag_id>/scan-photos.txt", methods=["POST"])
+@admin_required
+def tag_photo_scan_stream(tag_id: int) -> Response:
+    form = AdminPhotoScanForm()
+    if not form.validate_on_submit():
+        abort(400)
+
+    app_obj = current_app._get_current_object()  # type: ignore[attr-defined]
+    get_engine(app_obj)
+    factory = app_obj.extensions["sqlalchemy_session_factory"]
+    thumb_root = Path(app_obj.config["THUMB_PATH"])
+    mid_root = Path(app_obj.config["MID_PATH"])
+    tile_root = Path(app_obj.config["TILE_PATH"])
+    thumb_max = int(app_obj.config["THUMB_SIZE"])
+    mid_max = int(app_obj.config["MID_SIZE"])
+    tile_size = int(app_obj.config["TILE_SIZE"])
+    instance_name = str(app_obj.config["INSTANCE_NAME"])
+
+    def _generate():
+        with factory() as stream_session:
+            tag = stream_session.scalar(
+                select(Tag)
+                .join(Instance, Tag.instance_id == Instance.id)
+                .where(Instance.name == instance_name, Tag.id == tag_id)
+            )
+            if tag is None:
+                yield "Fehler: Tag nicht gefunden.\n"
+                return
+            for line in scan_tag_photos(
+                stream_session,
+                tag,
+                thumb_root=thumb_root,
+                mid_root=mid_root,
+                tile_root=tile_root,
+                thumb_max=thumb_max,
+                mid_max=mid_max,
+                tile_size=tile_size,
+            ):
+                yield line
+            stream_session.commit()
+            yield "Scan abgeschlossen.\n"
+
+    return _streaming_text_response(_generate())
 
 
 @bp.route("/photos.html")

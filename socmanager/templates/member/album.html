@@ -1,0 +1,82 @@
+{% extends "base.html" %}
+
+{% block title %}{{ title }} – Fotoalbum – Schwäbischer Oratorienchor{% endblock %}
+
+{% block content %}
+<div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-3">
+  <a href="{{ url_for('member.photos') }}" class="btn btn-sm btn-outline-secondary">
+    ← Zurück zu den Fotoalben
+  </a>
+</div>
+
+<h1 class="mb-1">{{ title }}</h1>
+<p class="text-muted small mb-3">
+  {% if season %}{{ season }} · {% endif -%}
+  {{ total_count }}&nbsp;{{ "Foto" if total_count == 1 else "Fotos" }}
+  {%- if tag.photographer %} · Fotos von {{ tag.photographer }}{% endif %}
+</p>
+
+<div class="row row-cols-2 row-cols-sm-3 row-cols-md-4 g-3 my-1">
+  {% for item in items %}
+    {% set p = item.photo %}
+    <div class="col">
+      <a href="{{ url_for('member.photos_album', tag_name=tag.name, photo=p.name) }}"
+         class="card h-100 text-decoration-none soc-thumb-card">
+        <div class="soc-thumb-stage">
+          <img src="{{ url_for('member.photo_file', tag_name=tag.name, photo_name=p.name, type='thumb') }}"
+               alt="{{ p.name }}"
+               loading="lazy">
+        </div>
+        <div class="card-body py-2 px-2 d-flex flex-column justify-content-between">
+          <div class="small fw-semibold text-dark text-truncate" title="{{ p.name }}">
+            {{ p.name }}
+          </div>
+          <div class="d-flex justify-content-between align-items-center gap-1 mt-1" style="font-size: 0.74rem;">
+            <span class="text-muted">{{ p.width }}×{{ p.height }}</span>
+            {% if item.label_count > 0 %}
+              <span class="badge text-bg-primary" title="Who-is-Who-Namen hinterlegt">
+                {{ item.label_count }}&nbsp;{{ "Name" if item.label_count == 1 else "Namen" }}
+              </span>
+            {% endif %}
+          </div>
+        </div>
+      </a>
+    </div>
+  {% endfor %}
+</div>
+
+{% if total_pages > 1 %}
+<nav class="d-flex flex-wrap justify-content-between align-items-center gap-2 mt-4 pt-2 border-top"
+     aria-label="Seitennavigation Fotoalbum">
+  <div class="small text-muted">
+    Fotos {{ start_idx }}–{{ end_idx }} von {{ total_count }}
+  </div>
+  <ul class="pagination pagination-sm mb-0">
+    <li class="page-item{% if page <= 1 %} disabled{% endif %}">
+      <a class="page-link"
+         href="{{ url_for('member.photos_album', tag_name=tag.name, page=page - 1 if page > 2 else None) }}">
+        ← Zurück
+      </a>
+    </li>
+    {% for p_num in page_window %}
+      {% if p_num is none %}
+        <li class="page-item disabled"><span class="page-link">…</span></li>
+      {% else %}
+        <li class="page-item{% if p_num == page %} active{% endif %}">
+          <a class="page-link"
+             href="{{ url_for('member.photos_album', tag_name=tag.name, page=p_num if p_num > 1 else None) }}">
+            {{ p_num }}
+          </a>
+        </li>
+      {% endif %}
+    {% endfor %}
+    <li class="page-item{% if page >= total_pages %} disabled{% endif %}">
+      <a class="page-link"
+         href="{{ url_for('member.photos_album', tag_name=tag.name, page=page + 1) }}">
+        Weiter →
+      </a>
+    </li>
+  </ul>
+</nav>
+{% endif %}
+{% endblock %}

@@ -37,13 +37,26 @@ def create_app(test_config: dict | None = None) -> Flask:
     else:
         app.config.update(test_config)
 
+    spool_path = Path(app.config["SPOOL_PATH"])
+    if spool_path != DefaultConfig.SPOOL_PATH:
+        for key, subdir in (
+            ("THUMB_PATH", "thumb"),
+            ("MID_PATH", "mid"),
+            ("TILE_PATH", "tiles"),
+            ("SUBSCRIPTION_PASSWDFILE", "webdav-passwd"),
+        ):
+            if app.config.get(key) == getattr(DefaultConfig, key):
+                app.config[key] = spool_path / subdir
+
     csrf.init_app(app)
 
     from . import db, seed
+    from .helpers import photos as photos_helper
     from .helpers import recordings as recordings_helper
 
     db.init_app(app)
     seed.init_app(app)
+    photos_helper.init_app(app)
     recordings_helper.init_app(app)
 
     def contact_email(address: str | None = None) -> Markup:

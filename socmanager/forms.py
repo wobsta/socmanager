@@ -408,6 +408,9 @@ class AdminTagForm(FlaskForm):
         filters=[strip_whitespace],
         validators=[Optional(), Length(max=200)],
     )
+    rescan_photos = BooleanField(
+        "Fotos im Verzeichnis jetzt einlesen / aktualisieren"
+    )
     ticket_title = StringField(
         "Karten-Titel",
         filters=[strip_whitespace],
@@ -448,3 +451,7 @@ class AdminTagDeleteForm(FlaskForm):
 class AdminRecordingScanForm(FlaskForm):
     scan_all = HiddenField(validators=[Optional(), AnyOf(["", "0", "1"])])
     submit = SubmitField("Aufnahmen-Scan starten")
+
+
+class AdminPhotoScanForm(FlaskForm):
+    submit = SubmitField("Fotos einlesen")

@@ -124,7 +124,16 @@
   </div>
 
   <div class="card mb-4">
-    <div class="card-header fw-semibold">Fotoalbum (optional)</div>
+    <div class="card-header fw-semibold d-flex flex-wrap justify-content-between align-items-center gap-2">
+      <span>Fotoalbum (optional)</span>
+      {% if not is_new and tag.photopath %}
+        {% if photo_count == 0 %}
+          <span class="badge text-bg-warning">Noch keine Fotos eingelesen</span>
+        {% else %}
+          <span class="badge text-bg-success">{{ photo_count }}&nbsp;{{ "Foto" if photo_count == 1 else "Fotos" }} ✓</span>
+        {% endif %}
+      {% endif %}
+    </div>
     <div class="card-body">
       <div class="row g-3">
         <div class="col-md-8">
@@ -154,6 +163,17 @@
           {% for err in form.photographer.errors %}
             <div class="invalid-feedback">{{ err }}</div>
           {% endfor %}
+        </div>
+        <div class="col-12">
+          <div class="form-check form-switch soc-privacy-switch">
+            {{ form.rescan_photos(class="form-check-input") }}
+            <label class="form-check-label" for="{{ form.rescan_photos.id }}">
+              {{ form.rescan_photos.label.text }}
+            </label>
+          </div>
+          <div class="form-text">
+            Synchronisiert die Bilddateien im Verzeichnis mit der Datenbank.
+          </div>
         </div>
       </div>
     </div>

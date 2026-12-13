@@ -4,16 +4,20 @@ from __future__ import annotations
 
 import datetime
 from decimal import Decimal
+from pathlib import Path
 import random
+import shutil
 import string
 
 import click
 from flask import Flask, current_app
+from PIL import Image
 from sqlalchemy import delete, select
 
 from .db import Base, get_engine
 from .helpers import iban as iban_helper
 from .helpers import passwd as passwd_helper
+from .helpers.photos import scan_tag_photos
 from .models import (
     Attachment,
     Circular,
@@ -23,6 +27,8 @@ from .models import (
     Member,
     Message,
     Newsletter,
+    Photo,
+    PhotoLabel,
     Recording,
     Subscription,
     Tag,
@@ -800,6 +806,74 @@ def seed_database(reset: bool = False) -> dict[str, int]:
                 instance_id=inst.id,
             )
         )
+
+        # Seed demo photo album derived from static/banner.jpg (2400px wide)
+        banner_src = Path(app.root_path) / "static" / "banner.jpg"
+        peri_tag = tags_by_name.get("nachtliedperi")
+        if banner_src.is_file() and peri_tag is not None:
+            demo_album_dir = (
+                Path(app.config["PHOTO_PATH"])
+                / "20261120_schumann_nachtlied_peri"
+            )
+            demo_album_dir.mkdir(parents=True, exist_ok=True)
+            p_full = demo_album_dir / "01_chor_gesamt.jpg"
+            if not p_full.is_file():
+                shutil.copyfile(banner_src, p_full)
+            with Image.open(banner_src) as bim:
+                bw, bh = bim.size
+                p_left = demo_album_dir / "02_chor_links.jpg"
+                if not p_left.is_file():
+                    bim.crop((0, 0, int(bw * 0.58), bh)).save(
+                        p_left, "JPEG", quality=88
+                    )
+                p_right = demo_album_dir / "03_chor_rechts.jpg"
+                if not p_right.is_file():
+                    bim.crop((int(bw * 0.42), 0, bw, bh)).save(
+                        p_right, "JPEG", quality=88
+                    )
+
+            peri_tag.photopath = str(demo_album_dir.resolve())
+            peri_tag.photographer = "SOC Fotoarchiv (Demo)"
+            session.flush()
+            list(
+                scan_tag_photos(
+                    session,
+                    peri_tag,
+                    thumb_root=Path(app.config["THUMB_PATH"]),
+                    mid_root=Path(app.config["MID_PATH"]),
+                    tile_root=Path(app.config["TILE_PATH"]),
+                    thumb_max=int(app.config["THUMB_SIZE"]),
+                    mid_max=int(app.config["MID_SIZE"]),
+                    tile_size=int(app.config["TILE_SIZE"]),
+                )
+            )
+            first_photo = session.scalar(
+                select(Photo).where(
+                    Photo.tag_id == peri_tag.id,
+                    Photo.name == "01_chor_gesamt.jpg",
+                )
+            )
+            if first_photo is not None and not first_photo.labels:
+                session.add_all(
+                    [
+                        PhotoLabel(
+                            photo_id=first_photo.id,
+                            left=210,
+                            top=48,
+                            width=34,
+                            height=42,
+                            text="Clara Beispiel (Sopran)",
+                        ),
+                        PhotoLabel(
+                            photo_id=first_photo.id,
+                            left=465,
+                            top=42,
+                            width=34,
+                            height=42,
+                            text="Stefan Musteradmin (Tenor)",
+                        ),
+                    ]
+                )
 
         session.commit()
         return {

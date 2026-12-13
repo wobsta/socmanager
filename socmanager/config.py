@@ -16,11 +16,16 @@ class DefaultConfig:
     SUBSCRIPTION_ANNUAL = 20
     RECORDING_PRICE = 10
     PHOTO_PATH = BASE_DIR.parent / "photos"
+    SPOOL_PATH = BASE_DIR.parent / "var" / "spool" / "socmanager"
+    THUMB_PATH = SPOOL_PATH / "thumb"
+    MID_PATH = SPOOL_PATH / "mid"
+    TILE_PATH = SPOOL_PATH / "tiles"
+    THUMB_SIZE = 150
+    MID_SIZE = 750
+    TILE_SIZE = 256
     RECORDING_PATH = BASE_DIR.parent / "cds"
     HTPASSWD_BIN = "/usr/bin/htpasswd"
-    SUBSCRIPTION_PASSWDFILE = (
-        BASE_DIR.parent / "var" / "spool" / "socmanager" / "webdav-passwd"
-    )
+    SUBSCRIPTION_PASSWDFILE = SPOOL_PATH / "webdav-passwd"
     BANK_CLEANUP_RETENTION_DAYS = 14
     SEPA_CREDITOR_NAME = "Schwäbischer Oratorienchor e.V."
     SEPA_CREDITOR_IBAN = "DE14731500000030209605"

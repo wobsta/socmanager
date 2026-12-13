@@ -1,0 +1,476 @@
+{% extends "base.html" %}
+
+{% block title %}{{ photo.name }} – {{ title }} – Schwäbischer Oratorienchor{% endblock %}
+
+{% block head_extra %}
+  <link rel="stylesheet" href="{{ url_for('static', filename='leaflet/leaflet.css') }}">
+{% endblock %}
+
+{% block content %}
+<div class="d-flex flex-wrap align-items-center gap-2 mb-3">
+  <a href="{{ url_for('member.photos') }}" class="btn btn-sm btn-outline-secondary">
+    ← Zurück zu den Fotoalben
+  </a>
+  <a id="btn-back-album"
+     href="{{ url_for('member.photos_album', tag_name=tag.name, page=return_page if return_page > 1 else None) }}"
+     class="btn btn-sm btn-outline-secondary">
+    ← Zurück zum aktuellen Album
+  </a>
+</div>
+
+<h1 class="mb-1">{{ title }}</h1>
+<p id="photo-meta-line" class="text-muted small mb-3">
+  {% if season %}{{ season }} · {% endif -%}
+  Foto <span id="meta-photo-idx">{{ photo_index }}</span> von <span id="meta-photo-total">{{ total_photos }}</span>:
+  <code id="meta-photo-name">{{ photo.name }}</code>
+  · <span id="meta-photo-dims">{{ photo.width }}×{{ photo.height }}</span>&nbsp;Pixel
+  {%- if tag.photographer %} · Foto: {{ tag.photographer }}{% endif %}
+</p>
+
+<div id="soc-photo-viewer-wrap" class="soc-photo-viewer-wrap mb-3">
+  <div class="soc-photo-toolbar d-flex flex-wrap justify-content-between align-items-center gap-2">
+    <div class="d-flex flex-wrap align-items-center gap-2">
+      <button type="button" id="btn-photo-fit" class="btn btn-sm btn-outline-light py-0 px-2">
+        Ganze Ansicht
+      </button>
+      <button type="button" id="btn-photo-100" class="btn btn-sm btn-outline-light py-0 px-2"
+              title="1:1 Originalauflösung ({{ photo.width }}×{{ photo.height }} px)">
+        1:1 (100&nbsp;%)
+      </button>
+      <button type="button" id="btn-photo-200" class="btn btn-sm btn-outline-light py-0 px-2"
+              title="2:1 Vergrößerung (200 %)">
+        2:1 (200&nbsp;%)
+      </button>
+      <span id="photo-zoom-pct"
+            class="badge text-bg-dark border border-secondary font-monospace"
+            title="Aktuelle Zoom-Stufe relativ zur Originalauflösung">
+        100&nbsp;%
+      </span>
+      <button type="button"
+              id="btn-photo-labels"
+              class="btn btn-sm btn-warning py-0 px-2 fw-semibold{% if not scaled_labels %} d-none{% endif %}"
+              aria-pressed="true">
+        Who-is-Who ({{ scaled_labels | length }})
+      </button>
+    </div>
+    <div class="d-flex align-items-center gap-2">
+      <span class="small text-white-50 d-none d-md-inline">
+        Mausrad / Pinch zum Zoomen · Ziehen zum Verschieben
+      </span>
+      <button type="button" id="btn-photo-expand" class="btn btn-sm btn-outline-light py-0 px-2">
+        Vollbild
+      </button>
+    </div>
+  </div>
+  <div id="soc-photo-canvas" class="soc-photo-canvas"></div>
+</div>
+
+<nav id="photo-bottom-nav" class="row g-2 mt-4 pt-3 border-top" aria-label="Fotonavigation">
+  <div class="col-12 col-sm-4">
+    <a id="btn-prev-photo"
+       href="{{ url_for('member.photos_album', tag_name=tag.name, photo=prev_photo.name) if prev_photo else '#' }}"
+       class="btn btn-sm btn-outline-secondary w-100 h-100 text-start soc-neighbor-btn{% if not prev_photo %} d-none{% endif %}">
+      <div class="small soc-neighbor-sub">← Vorheriges Foto</div>
+      <div id="lbl-prev-photo" class="fw-semibold text-truncate">{{ prev_photo.name if prev_photo else '' }}</div>
+    </a>
+  </div>
+  <div class="col-12 col-sm-4">
+    <a id="btn-download-orig"
+       href="{{ url_for('member.photo_file', tag_name=tag.name, photo_name=photo.name, download=1) }}"
+       class="btn btn-sm btn-outline-primary w-100 h-100 text-center soc-neighbor-btn d-flex flex-column justify-content-center">
+      <div class="fw-semibold">Original herunterladen</div>
+      <div class="small soc-neighbor-sub">
+        <span id="dl-photo-dims">{{ photo.width }}×{{ photo.height }}</span>&nbsp;px ·
+        <span id="dl-photo-size"
+              class="soc-size-toggle"
+              role="button"
+              tabindex="0"
+              data-human="{{ size_label }}"
+              data-bytes="{{ size_bytes_label }}"
+              title="Klicken zum Umschalten auf exakte Bytes">{{ size_label }}</span>
+      </div>
+    </a>
+  </div>
+  <div class="col-12 col-sm-4">
+    <a id="btn-next-photo"
+       href="{{ url_for('member.photos_album', tag_name=tag.name, photo=next_photo.name) if next_photo else '#' }}"
+       class="btn btn-sm btn-outline-secondary w-100 h-100 text-start text-sm-end soc-neighbor-btn{% if not next_photo %} d-none{% endif %}">
+      <div class="small soc-neighbor-sub">Nächstes Foto →</div>
+      <div id="lbl-next-photo" class="fw-semibold text-truncate">{{ next_photo.name if next_photo else '' }}</div>
+    </a>
+  </div>
+</nav>
+
+<script type="application/json" id="photo-viewer-config">
+{{ viewer_payload | tojson }}
+</script>
+{% endblock %}
+
+{% block scripts_extra %}
+<script src="{{ url_for('static', filename='leaflet/leaflet.js') }}"></script>
+<script>
+(function () {
+  var showExactBytes = false;
+  document.addEventListener("click", function (ev) {
+    var toggle = ev.target.closest(".soc-size-toggle");
+    if (!toggle) return;
+    ev.preventDefault();
+    ev.stopPropagation();
+    showExactBytes = !showExactBytes;
+    document.querySelectorAll(".soc-size-toggle").forEach(function (el) {
+      el.textContent = showExactBytes ? el.getAttribute("data-bytes") : el.getAttribute("data-human");
+    });
+  });
+
+  var cfgEl = document.getElementById("photo-viewer-config");
+  var canvas = document.getElementById("soc-photo-canvas");
+  if (!cfgEl || !canvas || typeof L === "undefined") {
+    return;
+  }
+
+  var cfg = JSON.parse(cfgEl.textContent);
+  var W = cfg.width;
+  var H = cfg.height;
+  var maxZ = cfg.maxZoom;
+  var tileSz = cfg.tileSize || 256;
+  var activeImageLayer = null;
+  var imageBounds = null;
+
+  var map = L.map(canvas, {
+    crs: L.CRS.Simple,
+    minZoom: -2,
+    maxZoom: maxZ + 1,
+    zoomSnap: 0.25,
+    zoomDelta: 0.5,
+    wheelPxPerZoomLevel: 90,
+    attributionControl: false
+  });
+
+  var labelsGroup = L.layerGroup();
+  var labelsVisible = true;
+  var zoomBadge = document.getElementById("photo-zoom-pct");
+  var btnFit = document.getElementById("btn-photo-fit");
+  var btn100 = document.getElementById("btn-photo-100");
+  var btn200 = document.getElementById("btn-photo-200");
+  var btnLabels = document.getElementById("btn-photo-labels");
+  var btnBackAlbum = document.getElementById("btn-back-album");
+  var btnPrev = document.getElementById("btn-prev-photo");
+  var lblPrev = document.getElementById("lbl-prev-photo");
+  var btnNext = document.getElementById("btn-next-photo");
+  var lblNext = document.getElementById("lbl-next-photo");
+  var btnDownload = document.getElementById("btn-download-orig");
+  var dlDims = document.getElementById("dl-photo-dims");
+  var dlSize = document.getElementById("dl-photo-size");
+  var metaIdx = document.getElementById("meta-photo-idx");
+  var metaTotal = document.getElementById("meta-photo-total");
+  var metaName = document.getElementById("meta-photo-name");
+  var metaDims = document.getElementById("meta-photo-dims");
+
+  function buildPyramidLayer(photoCfg) {
+    var pW = photoCfg.width;
+    var pH = photoCfg.height;
+    var pMaxZ = photoCfg.maxZoom;
+    var pTileSz = photoCfg.tileSize || 256;
+    var pTpl = photoCfg.tileUrlTemplate;
+
+    var PyramidLayer = L.GridLayer.extend({
+      createTile: function (coords, done) {
+        var wrap = document.createElement("div");
+        wrap.style.overflow = "hidden";
+
+        var z = coords.z;
+        if (z < 0 || z > pMaxZ) {
+          window.setTimeout(function () { done(null, wrap); }, 0);
+          return wrap;
+        }
+        var scale = 1 << (pMaxZ - z);
+        var levelW = Math.max(1, Math.ceil(pW / scale));
+        var levelH = Math.max(1, Math.ceil(pH / scale));
+        var cols = Math.max(1, Math.ceil(levelW / pTileSz));
+        var rows = Math.max(1, Math.ceil(levelH / pTileSz));
+
+        if (coords.x < 0 || coords.y < 0 || coords.x >= cols || coords.y >= rows) {
+          window.setTimeout(function () { done(null, wrap); }, 0);
+          return wrap;
+        }
+
+        var tileW = Math.min(pTileSz, levelW - coords.x * pTileSz);
+        var tileH = Math.min(pTileSz, levelH - coords.y * pTileSz);
+
+        var img = document.createElement("img");
+        img.alt = "";
+        img.decoding = "async";
+        img.style.width = tileW + "px";
+        img.style.height = tileH + "px";
+        img.style.display = "block";
+        img.onload = function () { done(null, wrap); };
+        img.onerror = function (err) { done(err, wrap); };
+        img.src = pTpl
+          .replace("{z}", String(z))
+          .replace("{x}", String(coords.x))
+          .replace("{y}", String(coords.y));
+        wrap.appendChild(img);
+        return wrap;
+      }
+    });
+
+    return new PyramidLayer({
+      tileSize: pTileSz,
+      minZoom: -2,
+      maxZoom: pMaxZ + 1,
+      minNativeZoom: 0,
+      maxNativeZoom: pMaxZ,
+      noWrap: true,
+      bounds: imageBounds,
+      keepBuffer: 2
+    });
+  }
+
+  function fitPhoto(animate) {
+    if (!imageBounds) return;
+    var minFit = map.getBoundsZoom(imageBounds, false, L.point(16, 16));
+    map.setMinZoom(Math.min(0, minFit - 0.5));
+    map.fitBounds(imageBounds, { animate: !!animate, padding: [10, 10] });
+  }
+
+  function updateZoomIndicator() {
+    if (!zoomBadge) return;
+    var pct = Math.round(Math.pow(2, map.getZoom() - maxZ) * 100);
+    zoomBadge.textContent = pct + "\u00a0%";
+  }
+  map.on("zoom zoomend", updateZoomIndicator);
+
+  function syncLabelsToolbarButton(labelCount) {
+    if (!btnLabels) return;
+    if (labelCount > 0) {
+      btnLabels.textContent = "Who-is-Who (" + labelCount + ")";
+      btnLabels.className = labelsVisible
+        ? "btn btn-sm btn-warning py-0 px-2 fw-semibold"
+        : "btn btn-sm btn-outline-light py-0 px-2";
+      btnLabels.setAttribute("aria-pressed", labelsVisible ? "true" : "false");
+    } else {
+      btnLabels.classList.add("d-none");
+    }
+  }
+
+  function applyPhotoData(nextCfg) {
+    cfg = nextCfg;
+    W = cfg.width;
+    H = cfg.height;
+    maxZ = cfg.maxZoom;
+    tileSz = cfg.tileSize || 256;
+
+    if (activeImageLayer) {
+      map.removeLayer(activeImageLayer);
+      activeImageLayer = null;
+    }
+    labelsGroup.clearLayers();
+    if (map.hasLayer(labelsGroup)) {
+      map.removeLayer(labelsGroup);
+    }
+
+    map.setMaxBounds(null);
+    map.setMaxZoom(maxZ + 1);
+    var nw = map.unproject([0, 0], maxZ);
+    var se = map.unproject([W, H], maxZ);
+    imageBounds = L.latLngBounds(se, nw);
+
+    if (cfg.tilesReady) {
+      activeImageLayer = buildPyramidLayer(cfg).addTo(map);
+    } else {
+      activeImageLayer = L.imageOverlay(cfg.fallbackUrl, imageBounds).addTo(map);
+    }
+
+    map.setMaxBounds(imageBounds.pad(0.35));
+    fitPhoto(false);
+    updateZoomIndicator();
+
+    var labels = Array.isArray(cfg.labels) ? cfg.labels : [];
+    if (labels.length > 0) {
+      labels.forEach(function (lbl) {
+        var boxSw = map.unproject([lbl.left, lbl.top + lbl.height], maxZ);
+        var boxNe = map.unproject([lbl.left + lbl.width, lbl.top], maxZ);
+        var rect = L.rectangle(L.latLngBounds(boxSw, boxNe), {
+          color: "#e5b532",
+          weight: 2,
+          fillColor: "#1e398f",
+          fillOpacity: 0.08
+        });
+        rect.bindTooltip(lbl.text, {
+          direction: "top",
+          sticky: false,
+          className: "soc-whoiswho-tooltip"
+        });
+        labelsGroup.addLayer(rect);
+      });
+      if (labelsVisible) {
+        labelsGroup.addTo(map);
+      }
+    }
+    syncLabelsToolbarButton(labels.length);
+
+    if (metaIdx) metaIdx.textContent = String(cfg.photoIndex);
+    if (metaTotal) metaTotal.textContent = String(cfg.totalPhotos);
+    if (metaName) metaName.textContent = cfg.name;
+    if (metaDims) metaDims.textContent = W + "\u00d7" + H;
+    if (btn100) {
+      btn100.setAttribute("title", "1:1 Originalauflösung (" + W + "\u00d7" + H + " px)");
+    }
+    if (btnBackAlbum && cfg.albumBackUrl) {
+      btnBackAlbum.setAttribute("href", cfg.albumBackUrl);
+    }
+    if (btnDownload && cfg.downloadUrl) {
+      btnDownload.setAttribute("href", cfg.downloadUrl);
+    }
+    if (dlDims) {
+      dlDims.textContent = W + "\u00d7" + H;
+    }
+    if (dlSize) {
+      dlSize.setAttribute("data-human", cfg.sizeLabel);
+      dlSize.setAttribute("data-bytes", cfg.sizeBytesLabel);
+      dlSize.textContent = showExactBytes ? cfg.sizeBytesLabel : cfg.sizeLabel;
+    }
+    if (btnPrev && lblPrev) {
+      if (cfg.prevPhoto) {
+        btnPrev.setAttribute("href", cfg.prevPhoto.url);
+        lblPrev.textContent = cfg.prevPhoto.name;
+        btnPrev.classList.remove("d-none");
+      } else {
+        btnPrev.setAttribute("href", "#");
+        lblPrev.textContent = "";
+        btnPrev.classList.add("d-none");
+      }
+    }
+    if (btnNext && lblNext) {
+      if (cfg.nextPhoto) {
+        btnNext.setAttribute("href", cfg.nextPhoto.url);
+        lblNext.textContent = cfg.nextPhoto.name;
+        btnNext.classList.remove("d-none");
+      } else {
+        btnNext.setAttribute("href", "#");
+        lblNext.textContent = "";
+        btnNext.classList.add("d-none");
+      }
+    }
+    if (cfg.name && cfg.title) {
+      document.title = cfg.name + " \u2013 " + cfg.title + " \u2013 Schwäbischer Oratorienchor";
+    }
+  }
+
+  applyPhotoData(cfg);
+  if (window.history && window.history.replaceState && cfg.selfUrl) {
+    window.history.replaceState({ socPhotoCfg: cfg }, "", cfg.selfUrl);
+  }
+
+  var navSeq = 0;
+  function navigateInPlace(targetUrl) {
+    if (!targetUrl || targetUrl === "#") return;
+    var mySeq = ++navSeq;
+    var sep = targetUrl.indexOf("?") >= 0 ? "&" : "?";
+    fetch(targetUrl + sep + "json=1", {
+      headers: { "Accept": "application/json" },
+      credentials: "same-origin"
+    }).then(function (resp) {
+      if (!resp.ok) throw new Error("HTTP " + resp.status);
+      return resp.json();
+    }).then(function (nextCfg) {
+      if (mySeq !== navSeq) return;
+      applyPhotoData(nextCfg);
+      if (window.history && window.history.pushState) {
+        window.history.pushState({ socPhotoCfg: nextCfg }, "", nextCfg.selfUrl || targetUrl);
+      }
+    }).catch(function () {
+      window.location.href = targetUrl;
+    });
+  }
+
+  [btnPrev, btnNext].forEach(function (navBtn) {
+    if (!navBtn) return;
+    navBtn.addEventListener("click", function (ev) {
+      if (ev.button !== 0 || ev.metaKey || ev.ctrlKey || ev.shiftKey || ev.altKey) {
+        return;
+      }
+      var href = navBtn.getAttribute("href");
+      if (!href || href === "#") {
+        ev.preventDefault();
+        return;
+      }
+      ev.preventDefault();
+      navigateInPlace(href);
+    });
+  });
+
+  window.addEventListener("popstate", function (ev) {
+    if (ev.state && ev.state.socPhotoCfg) {
+      navSeq++;
+      applyPhotoData(ev.state.socPhotoCfg);
+    }
+  });
+
+  if (btnFit) {
+    btnFit.addEventListener("click", function () { fitPhoto(true); });
+  }
+
+  if (btn100) {
+    btn100.addEventListener("click", function () {
+      map.setZoom(maxZ, { animate: true });
+    });
+  }
+
+  if (btn200) {
+    btn200.addEventListener("click", function () {
+      map.setZoom(maxZ + 1, { animate: true });
+    });
+  }
+
+  if (btnLabels) {
+    btnLabels.addEventListener("click", function () {
+      labelsVisible = !labelsVisible;
+      if (labelsVisible) {
+        labelsGroup.addTo(map);
+      } else if (map.hasLayer(labelsGroup)) {
+        map.removeLayer(labelsGroup);
+      }
+      syncLabelsToolbarButton(Array.isArray(cfg.labels) ? cfg.labels.length : 0);
+    });
+  }
+
+  var wrapEl = document.getElementById("soc-photo-viewer-wrap");
+  var btnExpand = document.getElementById("btn-photo-expand");
+  if (wrapEl && btnExpand) {
+    function syncExpandLabel(expanded) {
+      btnExpand.textContent = expanded ? "Vollbild beenden" : "Vollbild";
+      window.setTimeout(function () {
+        map.invalidateSize();
+        fitPhoto(false);
+      }, 60);
+    }
+
+    btnExpand.addEventListener("click", function () {
+      if (document.fullscreenElement === wrapEl) {
+        document.exitFullscreen();
+        return;
+      }
+      if (wrapEl.classList.contains("is-expanded")) {
+        wrapEl.classList.remove("is-expanded");
+        syncExpandLabel(false);
+        return;
+      }
+      if (wrapEl.requestFullscreen) {
+        wrapEl.requestFullscreen().catch(function () {
+          wrapEl.classList.add("is-expanded");
+          syncExpandLabel(true);
+        });
+      } else {
+        wrapEl.classList.add("is-expanded");
+        syncExpandLabel(true);
+      }
+    });
+
+    document.addEventListener("fullscreenchange", function () {
+      syncExpandLabel(document.fullscreenElement === wrapEl);
+    });
+  }
+})();
+</script>
+{% endblock %}
