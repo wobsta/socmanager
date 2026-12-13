@@ -10,7 +10,9 @@ from sqlalchemy import (
     Column,
     Date,
     DateTime,
+    Float,
     ForeignKey,
+    Index,
     Integer,
     LargeBinary,
     Numeric,
@@ -435,6 +437,12 @@ class Photo(Base):
     labels: Mapped[list[PhotoLabel]] = relationship(
         "PhotoLabel", back_populates="photo"
     )
+    faces: Mapped[list[PhotoFace]] = relationship(
+        "PhotoFace",
+        back_populates="photo",
+        order_by="PhotoFace.left, PhotoFace.top, PhotoFace.id",
+        cascade="all, delete-orphan",
+    )
 
 
 class PhotoLabel(Base):
@@ -451,6 +459,28 @@ class PhotoLabel(Base):
     text: Mapped[str] = mapped_column(Unicode, nullable=False)
 
     photo: Mapped[Photo] = relationship("Photo", back_populates="labels")
+
+
+class PhotoFace(Base):
+    __tablename__ = "photo_face"
+    __table_args__ = (Index("ix_photo_face_photo_id", "photo_id"),)
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    photo_id: Mapped[int] = mapped_column(
+        Integer, ForeignKey("photo.id", ondelete="CASCADE"), nullable=False
+    )
+    left: Mapped[int] = mapped_column(Integer, nullable=False)
+    top: Mapped[int] = mapped_column(Integer, nullable=False)
+    width: Mapped[int] = mapped_column(Integer, nullable=False)
+    height: Mapped[int] = mapped_column(Integer, nullable=False)
+    det_score: Mapped[float | None] = mapped_column(Float)
+    landmarks: Mapped[str | None] = mapped_column(Unicode)
+    embedding: Mapped[bytes | None] = mapped_column(LargeBinary)
+    created_at: Mapped[datetime.datetime] = mapped_column(
+        DateTime, default=datetime.datetime.now, nullable=False
+    )
+
+    photo: Mapped[Photo] = relationship("Photo", back_populates="faces")
 
 
 class Subscription(Base):

@@ -1,0 +1,893 @@
+{% extends "base.html" %}
+
+{% block title %}Who-is-Who: {{ photo.name }} – {{ tag.name }} – Schwäbischer Oratorienchor{% endblock %}
+
+{% block head_extra %}
+  <link rel="stylesheet" href="{{ url_for('static', filename='leaflet/leaflet.css') }}">
+{% endblock %}
+
+{% block content %}
+<div class="d-flex flex-wrap align-items-center gap-2 mb-3">
+  <a href="{{ url_for('admin.photos_admin') }}" class="btn btn-sm btn-outline-secondary">
+    ← Zurück zur Alben-Übersicht
+  </a>
+  <a id="adm-btn-back-album"
+     href="{{ url_for('admin.photos_whoiswho_album', tag_name=tag.name) }}"
+     class="btn btn-sm btn-outline-secondary">
+    ← Zurück zum aktuellen Album
+  </a>
+</div>
+
+<h1 class="mb-1">{{ title }}</h1>
+<p class="text-muted small mb-2">
+  {% if season %}{{ season }} · {% endif -%}
+  <code>{{ tag.name }}</code> ·
+  Foto <span id="adm-meta-idx">{{ photo_index }}</span> von <span id="adm-meta-total">{{ total_photos }}</span>:
+  <code id="adm-meta-name">{{ photo.name }}</code>
+  · <span id="adm-meta-dims">{{ photo.width }}×{{ photo.height }}</span>&nbsp;Pixel
+</p>
+
+<div id="adm-error-box" class="alert alert-danger py-1 px-2 small d-none mb-2" role="alert"></div>
+
+<div id="adm-control-bar"
+     class="card mb-2 bg-light border"
+     data-csrf="{{ csrf_token() }}">
+  <div class="card-body py-2 px-3 d-flex flex-wrap justify-content-between align-items-center gap-2">
+    <div class="d-flex flex-wrap align-items-center gap-2">
+      <button type="button"
+              id="btn-roi-enable"
+              class="btn btn-sm btn-primary py-0 px-2">
+        Chorbereich festlegen
+      </button>
+      <div id="panel-roi-active" class="d-none d-flex flex-wrap align-items-center gap-2">
+        <span class="badge text-bg-info">Chorbereich aktiv</span>
+        <button type="button"
+                id="btn-roi-clear"
+                class="btn btn-sm btn-outline-danger py-0 px-2">
+          Entfernen
+        </button>
+      </div>
+    </div>
+
+    <div id="panel-face-tools" class="d-none d-flex flex-wrap align-items-center gap-2 ms-auto">
+      <span class="small fw-semibold text-nowrap">
+        Gesichtsbereiche (<span id="lbl-face-count">0</span>):
+      </span>
+      <div id="group-detect-controls" class="d-none d-flex flex-wrap align-items-center gap-2">
+        <input id="inp-det-thresh"
+               type="number"
+               min="0.10"
+               max="0.85"
+               step="0.05"
+               value="{{ '%.2f' | format(default_thresh) }}"
+               class="form-control form-control-sm font-monospace py-0 px-2"
+               style="width: 4.9rem;"
+               aria-label="Schwellwert"
+               title="Schwellwert">
+        <button type="button"
+                id="btn-detect-photo"
+                class="btn btn-sm btn-primary py-0 px-2 d-inline-flex align-items-center gap-1"
+                {% if not engine_ok %}disabled title="{{ engine_msg }}"{% endif %}>
+          <span id="detect-spinner"
+                class="spinner-border spinner-border-sm d-none"
+                style="width: 0.78rem; height: 0.78rem; border-width: 0.14em;"
+                role="status"
+                aria-hidden="true"></span>
+          <span id="detect-btn-label">Erkennen</span>
+        </button>
+      </div>
+      <button type="button"
+              id="btn-draw-manual"
+              class="btn btn-sm btn-outline-success py-0 px-2">
+        + Manuell ziehen
+      </button>
+      <button type="button"
+              id="btn-clear-faces"
+              class="btn btn-sm btn-outline-danger py-0 px-2">
+        Alle löschen
+      </button>
+    </div>
+  </div>
+</div>
+
+<div id="soc-photo-viewer-wrap" class="soc-photo-viewer-wrap mb-3">
+  <div class="soc-photo-toolbar d-flex flex-wrap justify-content-between align-items-center gap-2">
+    <div class="d-flex flex-wrap align-items-center gap-2">
+      <button type="button" id="btn-photo-fit" class="btn btn-sm btn-outline-light py-0 px-2">
+        Ganze Ansicht
+      </button>
+      <button type="button" id="btn-photo-100" class="btn btn-sm btn-outline-light py-0 px-2">
+        1:1 (100&nbsp;%)
+      </button>
+      <button type="button" id="btn-photo-200" class="btn btn-sm btn-outline-light py-0 px-2">
+        2:1 (200&nbsp;%)
+      </button>
+      <span id="photo-zoom-pct"
+            class="badge text-bg-dark border border-secondary font-monospace">
+        100&nbsp;%
+      </span>
+    </div>
+    <div class="d-flex align-items-center gap-2">
+      <button type="button" id="btn-photo-expand" class="btn btn-sm btn-outline-light py-0 px-2">
+        Vollbild
+      </button>
+    </div>
+  </div>
+  <div id="soc-photo-canvas" class="soc-photo-canvas"></div>
+</div>
+
+<nav class="row g-2 mt-4 pt-3 border-top" aria-label="Fotonavigation">
+  <div class="col-12 col-sm-4">
+    <a id="adm-btn-prev"
+       href="{{ url_for('admin.photos_whoiswho_album', tag_name=tag.name, photo=prev_name) if prev_name else '#' }}"
+       class="btn btn-sm btn-outline-secondary w-100 h-100 text-start soc-neighbor-btn{% if not prev_name %} d-none{% endif %}">
+      <div class="small soc-neighbor-sub">← Vorheriges Foto</div>
+      <div id="adm-lbl-prev" class="fw-semibold text-truncate">{{ prev_name or '' }}</div>
+    </a>
+  </div>
+  <div class="col-12 col-sm-4">
+    <div class="border rounded px-2 py-1 h-100 d-flex flex-column justify-content-center text-center bg-light">
+      <div id="adm-bottom-status" class="small fw-semibold">Keine Gesichtsbereiche</div>
+      <div id="adm-bottom-sub" class="text-muted" style="font-size: 0.75rem;">—</div>
+    </div>
+  </div>
+  <div class="col-12 col-sm-4">
+    <a id="adm-btn-next"
+       href="{{ url_for('admin.photos_whoiswho_album', tag_name=tag.name, photo=next_name) if next_name else '#' }}"
+       class="btn btn-sm btn-outline-secondary w-100 h-100 text-start text-sm-end soc-neighbor-btn{% if not next_name %} d-none{% endif %}">
+      <div class="small soc-neighbor-sub">Nächstes Foto →</div>
+      <div id="adm-lbl-next" class="fw-semibold text-truncate">{{ next_name or '' }}</div>
+    </a>
+  </div>
+</nav>
+
+<script type="application/json" id="admin-photo-config">
+{{ viewer_payload | tojson }}
+</script>
+{% endblock %}
+
+{% block scripts_extra %}
+<script src="{{ url_for('static', filename='leaflet/leaflet.js') }}"></script>
+<script>
+(function () {
+  var cfgEl = document.getElementById("admin-photo-config");
+  var canvas = document.getElementById("soc-photo-canvas");
+  var ctrlBar = document.getElementById("adm-control-bar");
+  if (!cfgEl || !canvas || !ctrlBar || typeof L === "undefined") {
+    return;
+  }
+
+  var csrfToken = ctrlBar.getAttribute("data-csrf");
+  var cfg = JSON.parse(cfgEl.textContent);
+  var preferredThresh = cfg.defaultThreshold || 0.35;
+
+  var W = cfg.width;
+  var H = cfg.height;
+  var maxZ = cfg.maxZoom;
+  var activeImageLayer = null;
+  var imageBounds = null;
+  var roiPolygon = null;
+  var lastUsedThresh = null;
+  var selectedFaceId = null;
+  var isDrawingManual = false;
+  var drawStartPx = null;
+  var drawPreviewRect = null;
+
+  var map = L.map(canvas, {
+    crs: L.CRS.Simple,
+    minZoom: -2,
+    maxZoom: maxZ + 1,
+    zoomSnap: 0.25,
+    zoomDelta: 0.5,
+    wheelPxPerZoomLevel: 90,
+    attributionControl: false
+  });
+
+  var roiGroup = L.layerGroup().addTo(map);
+  var facesGroup = L.layerGroup().addTo(map);
+  var faceLayersById = {};
+
+  var errBox = document.getElementById("adm-error-box");
+  var btnRoiEnable = document.getElementById("btn-roi-enable");
+  var panelRoiActive = document.getElementById("panel-roi-active");
+  var btnRoiClear = document.getElementById("btn-roi-clear");
+  var panelFaceTools = document.getElementById("panel-face-tools");
+  var groupDetectControls = document.getElementById("group-detect-controls");
+  var lblFaceCount = document.getElementById("lbl-face-count");
+  var inpThresh = document.getElementById("inp-det-thresh");
+  var btnDetect = document.getElementById("btn-detect-photo");
+  var detectSpinner = document.getElementById("detect-spinner");
+  var detectBtnLabel = document.getElementById("detect-btn-label");
+  var btnDrawManual = document.getElementById("btn-draw-manual");
+  var btnClearFaces = document.getElementById("btn-clear-faces");
+  var zoomBadge = document.getElementById("photo-zoom-pct");
+  var btnFit = document.getElementById("btn-photo-fit");
+  var btn100 = document.getElementById("btn-photo-100");
+  var btn200 = document.getElementById("btn-photo-200");
+  var metaIdx = document.getElementById("adm-meta-idx");
+  var metaTotal = document.getElementById("adm-meta-total");
+  var metaName = document.getElementById("adm-meta-name");
+  var metaDims = document.getElementById("adm-meta-dims");
+  var btnPrev = document.getElementById("adm-btn-prev");
+  var lblPrev = document.getElementById("adm-lbl-prev");
+  var btnNext = document.getElementById("adm-btn-next");
+  var lblNext = document.getElementById("adm-lbl-next");
+  var bottomStatus = document.getElementById("adm-bottom-status");
+  var bottomSub = document.getElementById("adm-bottom-sub");
+
+  function showError(msg) {
+    if (!errBox) return;
+    if (!msg) {
+      errBox.classList.add("d-none");
+      errBox.textContent = "";
+    } else {
+      errBox.textContent = msg;
+      errBox.classList.remove("d-none");
+    }
+  }
+
+  function postJson(url, payload) {
+    showError("");
+    return fetch(url, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        "X-CSRFToken": csrfToken
+      },
+      credentials: "same-origin",
+      body: JSON.stringify(payload)
+    }).then(function (resp) {
+      return resp.json().catch(function () { return {}; }).then(function (data) {
+        if (!resp.ok || data.ok === false) {
+          throw new Error(data.error || ("Aktion fehlgeschlagen (HTTP " + resp.status + ")."));
+        }
+        return data;
+      });
+    });
+  }
+
+  function pxToLatLng(px, py) {
+    return map.unproject([px, py], maxZ);
+  }
+
+  function latLngToClampedPx(latlng) {
+    var pt = map.project(latlng, maxZ);
+    return [
+      Math.max(0, Math.min(W, Math.round(pt.x))),
+      Math.max(0, Math.min(H, Math.round(pt.y)))
+    ];
+  }
+
+  function fullPhotoPolygon() {
+    return [
+      [0, 0],
+      [W, 0],
+      [W, H],
+      [0, H]
+    ];
+  }
+
+  function buildPyramidLayer(photoCfg) {
+    var pW = photoCfg.width;
+    var pH = photoCfg.height;
+    var pMaxZ = photoCfg.maxZoom;
+    var pTileSz = photoCfg.tileSize || 256;
+    var pTpl = photoCfg.tileUrlTemplate;
+
+    var PyramidLayer = L.GridLayer.extend({
+      createTile: function (coords, done) {
+        var wrap = document.createElement("div");
+        wrap.style.overflow = "hidden";
+        var z = coords.z;
+        if (z < 0 || z > pMaxZ) {
+          window.setTimeout(function () { done(null, wrap); }, 0);
+          return wrap;
+        }
+        var scale = 1 << (pMaxZ - z);
+        var levelW = Math.max(1, Math.ceil(pW / scale));
+        var levelH = Math.max(1, Math.ceil(pH / scale));
+        var cols = Math.max(1, Math.ceil(levelW / pTileSz));
+        var rows = Math.max(1, Math.ceil(levelH / pTileSz));
+        if (coords.x < 0 || coords.y < 0 || coords.x >= cols || coords.y >= rows) {
+          window.setTimeout(function () { done(null, wrap); }, 0);
+          return wrap;
+        }
+        var tileW = Math.min(pTileSz, levelW - coords.x * pTileSz);
+        var tileH = Math.min(pTileSz, levelH - coords.y * pTileSz);
+        var img = document.createElement("img");
+        img.alt = "";
+        img.decoding = "async";
+        img.style.width = tileW + "px";
+        img.style.height = tileH + "px";
+        img.style.display = "block";
+        img.onload = function () { done(null, wrap); };
+        img.onerror = function (err) { done(err, wrap); };
+        img.src = pTpl
+          .replace("{z}", String(z))
+          .replace("{x}", String(coords.x))
+          .replace("{y}", String(coords.y));
+        wrap.appendChild(img);
+        return wrap;
+      }
+    });
+
+    return new PyramidLayer({
+      tileSize: pTileSz,
+      minZoom: -2,
+      maxZoom: pMaxZ + 1,
+      minNativeZoom: 0,
+      maxNativeZoom: pMaxZ,
+      noWrap: true,
+      bounds: imageBounds,
+      keepBuffer: 2
+    });
+  }
+
+  function fitPhoto(animate) {
+    if (!imageBounds) return;
+    var minFit = map.getBoundsZoom(imageBounds, false, L.point(16, 16));
+    map.setMinZoom(Math.min(0, minFit - 0.5));
+    map.fitBounds(imageBounds, { animate: !!animate, padding: [12, 12] });
+  }
+
+  function updateZoomIndicator() {
+    if (!zoomBadge) return;
+    var pct = Math.round(Math.pow(2, map.getZoom() - maxZ) * 100);
+    zoomBadge.textContent = pct + "\u00a0%";
+  }
+  map.on("zoom zoomend", updateZoomIndicator);
+
+  function setManualDrawMode(active) {
+    isDrawingManual = !!active;
+    canvas.classList.toggle("is-drawing-box", isDrawingManual);
+    if (btnDrawManual) {
+      btnDrawManual.className = isDrawingManual
+        ? "btn btn-sm btn-success py-0 px-2"
+        : "btn btn-sm btn-outline-success py-0 px-2";
+      btnDrawManual.textContent = isDrawingManual ? "Ziehen aktiv (Esc)" : "+ Manuell ziehen";
+    }
+    if (!isDrawingManual && drawPreviewRect) {
+      map.removeLayer(drawPreviewRect);
+      drawPreviewRect = null;
+      drawStartPx = null;
+      map.dragging.enable();
+    }
+  }
+
+  function faceStyle(face, isSelected) {
+    if (isSelected) {
+      return {
+        color: "#38bdf8",
+        weight: 3.5,
+        fillColor: "#38bdf8",
+        fillOpacity: 0.24
+      };
+    }
+    if (face.det_score === null) {
+      return {
+        color: "#22c55e",
+        weight: 2.2,
+        fillColor: "#22c55e",
+        fillOpacity: 0.10
+      };
+    }
+    return {
+      color: "#e5b532",
+      weight: 2,
+      fillColor: "#1e398f",
+      fillOpacity: 0.08
+    };
+  }
+
+  function selectFace(faceId) {
+    selectedFaceId = faceId;
+    if (Array.isArray(cfg.faces)) {
+      cfg.faces.forEach(function (f) {
+        var rect = faceLayersById[f.id];
+        if (rect) {
+          rect.setStyle(faceStyle(f, f.id === selectedFaceId));
+          if (f.id === selectedFaceId && rect.bringToFront) {
+            rect.bringToFront();
+          }
+        }
+      });
+    }
+  }
+
+  function renderRoiOverlay() {
+    roiGroup.clearLayers();
+    if (!Array.isArray(roiPolygon) || roiPolygon.length < 3) {
+      return;
+    }
+    var polyLatLngs = roiPolygon.map(function (pt) { return pxToLatLng(pt[0], pt[1]); });
+
+    var polyLayer = L.polygon(polyLatLngs, {
+      color: "#0dcaf0",
+      weight: 2.5,
+      dashArray: "7 5",
+      fillColor: "#0dcaf0",
+      fillOpacity: 0.04,
+      interactive: false
+    }).addTo(roiGroup);
+
+    var handleIcon = L.divIcon({
+      className: "soc-roi-handle",
+      iconSize: [14, 14],
+      iconAnchor: [7, 7]
+    });
+
+    roiPolygon.forEach(function (pt, idx) {
+      var marker = L.marker(pxToLatLng(pt[0], pt[1]), {
+        draggable: true,
+        icon: handleIcon
+      }).addTo(roiGroup);
+
+      marker.on("drag", function (ev) {
+        var clamped = latLngToClampedPx(ev.target.getLatLng());
+        roiPolygon[idx] = clamped;
+        polyLayer.setLatLngs(roiPolygon.map(function (p) { return pxToLatLng(p[0], p[1]); }));
+      });
+
+      marker.on("dragend", function (ev) {
+        var clamped = latLngToClampedPx(ev.target.getLatLng());
+        roiPolygon[idx] = clamped;
+        ev.target.setLatLng(pxToLatLng(clamped[0], clamped[1]));
+      });
+    });
+  }
+
+  function renderFacesOverlay() {
+    facesGroup.clearLayers();
+    faceLayersById = {};
+    var faces = Array.isArray(cfg.faces) ? cfg.faces : [];
+
+    faces.forEach(function (f) {
+      var sw = pxToLatLng(f.left, f.top + f.height);
+      var ne = pxToLatLng(f.left + f.width, f.top);
+      var rect = L.rectangle(
+        L.latLngBounds(sw, ne),
+        faceStyle(f, f.id === selectedFaceId)
+      );
+      var tip = (f.det_score === null
+        ? "Manuell"
+        : ("Score " + f.det_score.toFixed(2)))
+        + " \u00b7 " + f.width + "\u00d7" + f.height + "\u00a0px";
+      rect.bindTooltip(tip, {
+        direction: "top",
+        sticky: false,
+        className: "soc-whoiswho-tooltip"
+      });
+      rect.on("click", function (ev) {
+        if (isDrawingManual) return;
+        L.DomEvent.stopPropagation(ev);
+        selectFace(selectedFaceId === f.id ? null : f.id);
+      });
+      faceLayersById[f.id] = rect;
+      facesGroup.addLayer(rect);
+    });
+  }
+
+  function syncControlsUi() {
+    var hasRoi = Array.isArray(roiPolygon) && roiPolygon.length >= 3;
+    var boxCount = Array.isArray(cfg.faces) ? cfg.faces.length : 0;
+
+    if (btnRoiEnable) {
+      btnRoiEnable.classList.toggle("d-none", hasRoi);
+      btnRoiEnable.className = boxCount > 0
+        ? "btn btn-sm btn-outline-primary py-0 px-2"
+        : "btn btn-sm btn-primary py-0 px-2";
+    }
+    if (panelRoiActive) panelRoiActive.classList.toggle("d-none", !hasRoi);
+    if (panelFaceTools) panelFaceTools.classList.toggle("d-none", !(hasRoi || boxCount > 0));
+    if (groupDetectControls) groupDetectControls.classList.toggle("d-none", !hasRoi);
+    if (lblFaceCount) lblFaceCount.textContent = String(boxCount);
+
+    if (btnDetect && cfg.engineOk) {
+      btnDetect.className = (boxCount === 0
+        ? "btn btn-sm btn-primary py-0 px-2"
+        : "btn btn-sm btn-outline-primary py-0 px-2") + " d-inline-flex align-items-center gap-1";
+    }
+    if (btnClearFaces) {
+      btnClearFaces.disabled = boxCount === 0;
+    }
+
+    if (bottomStatus && bottomSub) {
+      if (boxCount > 0) {
+        var manCnt = cfg.faces.filter(function (f) { return f.det_score === null; }).length;
+        bottomStatus.textContent = boxCount + (boxCount === 1 ? " Gesichtsbereich" : " Gesichtsbereiche");
+        if (lastUsedThresh !== null) {
+          bottomSub.textContent = "Schwellwert " + lastUsedThresh.toFixed(2)
+            + (manCnt > 0 ? " \u00b7 " + manCnt + " manuell" : "");
+        } else {
+          bottomSub.textContent = manCnt > 0
+            ? ((boxCount - manCnt) + " erkannt \u00b7 " + manCnt + " manuell")
+            : "Gespeichert";
+        }
+      } else if (hasRoi) {
+        bottomStatus.textContent = "Chorbereich aktiv";
+        bottomSub.textContent = "0 Gesichtsbereiche";
+      } else {
+        bottomStatus.textContent = "Keine Gesichtsbereiche";
+        bottomSub.textContent = "\u2014";
+      }
+    }
+  }
+
+  function pushHistorySnapshot() {
+    if (window.history && window.history.replaceState && cfg.selfUrl) {
+      window.history.replaceState({ socAdminPhotoCfg: cfg }, "", cfg.selfUrl);
+    }
+  }
+
+  function applyPhotoPayload(nextCfg) {
+    setManualDrawMode(false);
+    showError("");
+    selectedFaceId = null;
+    roiPolygon = null;
+    lastUsedThresh = null;
+    cfg = nextCfg;
+    W = cfg.width;
+    H = cfg.height;
+    maxZ = cfg.maxZoom;
+
+    if (inpThresh) {
+      inpThresh.value = Number(preferredThresh).toFixed(2);
+    }
+
+    if (activeImageLayer) {
+      map.removeLayer(activeImageLayer);
+      activeImageLayer = null;
+    }
+    map.setMaxBounds(null);
+    map.setMaxZoom(maxZ + 1);
+    var nw = pxToLatLng(0, 0);
+    var se = pxToLatLng(W, H);
+    imageBounds = L.latLngBounds(se, nw);
+
+    if (cfg.tilesReady) {
+      activeImageLayer = buildPyramidLayer(cfg).addTo(map);
+    } else {
+      activeImageLayer = L.imageOverlay(cfg.fallbackUrl, imageBounds).addTo(map);
+    }
+
+    map.setMaxBounds(imageBounds.pad(0.35));
+    fitPhoto(false);
+    updateZoomIndicator();
+    renderRoiOverlay();
+    renderFacesOverlay();
+    syncControlsUi();
+
+    if (metaIdx) metaIdx.textContent = String(cfg.photoIndex);
+    if (metaTotal) metaTotal.textContent = String(cfg.totalPhotos);
+    if (metaName) metaName.textContent = cfg.name;
+    if (metaDims) metaDims.textContent = W + "\u00d7" + H;
+    if (btnPrev && lblPrev) {
+      if (cfg.prevPhoto) {
+        btnPrev.setAttribute("href", cfg.prevPhoto.url);
+        lblPrev.textContent = cfg.prevPhoto.name;
+        btnPrev.classList.remove("d-none");
+      } else {
+        btnPrev.setAttribute("href", "#");
+        lblPrev.textContent = "";
+        btnPrev.classList.add("d-none");
+      }
+    }
+    if (btnNext && lblNext) {
+      if (cfg.nextPhoto) {
+        btnNext.setAttribute("href", cfg.nextPhoto.url);
+        lblNext.textContent = cfg.nextPhoto.name;
+        btnNext.classList.remove("d-none");
+      } else {
+        btnNext.setAttribute("href", "#");
+        lblNext.textContent = "";
+        btnNext.classList.add("d-none");
+      }
+    }
+    if (cfg.name && cfg.tagName) {
+      document.title = "Who-is-Who: " + cfg.name + " \u2013 " + cfg.tagName + " \u2013 Schwäbischer Oratorienchor";
+    }
+  }
+
+  applyPhotoPayload(cfg);
+  pushHistorySnapshot();
+
+  map.on("click", function () {
+    if (!isDrawingManual && selectedFaceId !== null) {
+      selectFace(null);
+    }
+  });
+
+  if (btnRoiEnable) {
+    btnRoiEnable.addEventListener("click", function () {
+      var existingCount = Array.isArray(cfg.faces) ? cfg.faces.length : 0;
+      if (existingCount > 0) {
+        if (!window.confirm("Alle vorhandenen Gesichtsbereiche auf diesem Foto werden gelöscht. Fortfahren?")) {
+          return;
+        }
+        btnRoiEnable.disabled = true;
+        postJson(cfg.urls.clearFaces, {
+          photo_name: cfg.name
+        }).then(function (res) {
+          selectedFaceId = null;
+          cfg.faces = res.faces;
+          roiPolygon = fullPhotoPolygon();
+          renderRoiOverlay();
+          renderFacesOverlay();
+          syncControlsUi();
+          pushHistorySnapshot();
+        }).catch(function (err) {
+          showError(err.message);
+        }).finally(function () {
+          btnRoiEnable.disabled = false;
+        });
+        return;
+      }
+
+      roiPolygon = fullPhotoPolygon();
+      renderRoiOverlay();
+      syncControlsUi();
+    });
+  }
+
+  if (btnRoiClear) {
+    btnRoiClear.addEventListener("click", function () {
+      setManualDrawMode(false);
+      selectedFaceId = null;
+      roiPolygon = null;
+      lastUsedThresh = null;
+      renderRoiOverlay();
+      if (Array.isArray(cfg.faces) && cfg.faces.length > 0) {
+        postJson(cfg.urls.clearFaces, {
+          photo_name: cfg.name
+        }).then(function (res) {
+          cfg.faces = res.faces;
+          renderFacesOverlay();
+          syncControlsUi();
+          pushHistorySnapshot();
+        }).catch(function (err) {
+          showError(err.message);
+          syncControlsUi();
+        });
+      } else {
+        syncControlsUi();
+      }
+    });
+  }
+
+  if (btnDetect && inpThresh) {
+    btnDetect.addEventListener("click", function () {
+      if (!Array.isArray(roiPolygon) || roiPolygon.length < 3) return;
+      setManualDrawMode(false);
+      var val = parseFloat(inpThresh.value);
+      if (!isNaN(val)) {
+        preferredThresh = Math.max(0.10, Math.min(0.85, val));
+        inpThresh.value = preferredThresh.toFixed(2);
+      }
+      btnDetect.disabled = true;
+      inpThresh.disabled = true;
+      if (btnDrawManual) btnDrawManual.disabled = true;
+      if (btnClearFaces) btnClearFaces.disabled = true;
+      if (btnRoiClear) btnRoiClear.disabled = true;
+      if (detectSpinner) detectSpinner.classList.remove("d-none");
+      if (detectBtnLabel) detectBtnLabel.textContent = "Rechne";
+      canvas.style.cursor = "progress";
+
+      postJson(cfg.urls.detectPhoto, {
+        photo_name: cfg.name,
+        polygon: roiPolygon,
+        threshold: preferredThresh
+      }).then(function (res) {
+        selectedFaceId = null;
+        lastUsedThresh = preferredThresh;
+        cfg.faces = res.faces;
+        renderFacesOverlay();
+        syncControlsUi();
+        pushHistorySnapshot();
+      }).catch(function (err) {
+        showError(err.message);
+      }).finally(function () {
+        if (detectSpinner) detectSpinner.classList.add("d-none");
+        if (detectBtnLabel) detectBtnLabel.textContent = "Erkennen";
+        canvas.style.cursor = "";
+        btnDetect.disabled = false;
+        inpThresh.disabled = false;
+        if (btnDrawManual) btnDrawManual.disabled = false;
+        if (btnRoiClear) btnRoiClear.disabled = false;
+        syncControlsUi();
+      });
+    });
+  }
+
+  if (btnDrawManual) {
+    btnDrawManual.addEventListener("click", function () {
+      setManualDrawMode(!isDrawingManual);
+    });
+  }
+
+  if (btnClearFaces) {
+    btnClearFaces.addEventListener("click", function () {
+      setManualDrawMode(false);
+      btnClearFaces.disabled = true;
+      postJson(cfg.urls.clearFaces, {
+        photo_name: cfg.name
+      }).then(function (res) {
+        selectedFaceId = null;
+        lastUsedThresh = null;
+        cfg.faces = res.faces;
+        renderFacesOverlay();
+        syncControlsUi();
+        pushHistorySnapshot();
+      }).catch(function (err) {
+        showError(err.message);
+        syncControlsUi();
+      });
+    });
+  }
+
+  map.on("mousedown", function (ev) {
+    if (!isDrawingManual || !ev.originalEvent || ev.originalEvent.button !== 0) return;
+    L.DomEvent.stopPropagation(ev.originalEvent);
+    map.dragging.disable();
+    drawStartPx = latLngToClampedPx(ev.latlng);
+    var ll = pxToLatLng(drawStartPx[0], drawStartPx[1]);
+    drawPreviewRect = L.rectangle(L.latLngBounds(ll, ll), {
+      color: "#22c55e",
+      weight: 2.5,
+      dashArray: "4 3",
+      fillColor: "#22c55e",
+      fillOpacity: 0.15,
+      interactive: false
+    }).addTo(map);
+  });
+
+  map.on("mousemove", function (ev) {
+    if (!isDrawingManual || !drawStartPx || !drawPreviewRect) return;
+    var cur = latLngToClampedPx(ev.latlng);
+    var x0 = Math.min(drawStartPx[0], cur[0]);
+    var y0 = Math.min(drawStartPx[1], cur[1]);
+    var x1 = Math.max(drawStartPx[0], cur[0]);
+    var y1 = Math.max(drawStartPx[1], cur[1]);
+    drawPreviewRect.setBounds(L.latLngBounds(pxToLatLng(x0, y1), pxToLatLng(x1, y0)));
+  });
+
+  map.on("mouseup", function (ev) {
+    if (!isDrawingManual || !drawStartPx) return;
+    var cur = latLngToClampedPx(ev.latlng);
+    var x0 = Math.min(drawStartPx[0], cur[0]);
+    var y0 = Math.min(drawStartPx[1], cur[1]);
+    var bw = Math.abs(cur[0] - drawStartPx[0]);
+    var bh = Math.abs(cur[1] - drawStartPx[1]);
+    setManualDrawMode(false);
+    if (bw < 6 || bh < 6) return;
+
+    postJson(cfg.urls.createFace, {
+      photo_name: cfg.name,
+      left: x0,
+      top: y0,
+      width: bw,
+      height: bh
+    }).then(function (res) {
+      cfg.faces = res.faces;
+      selectedFaceId = res.created_id;
+      renderFacesOverlay();
+      syncControlsUi();
+      pushHistorySnapshot();
+    }).catch(function (err) {
+      showError(err.message);
+    });
+  });
+
+  function deleteSelectedFace() {
+    if (selectedFaceId === null) return;
+    var targetId = selectedFaceId;
+    var delUrl = cfg.urls.deleteFaceTemplate.replace("{id}", String(targetId));
+    postJson(delUrl, {}).then(function (res) {
+      selectedFaceId = null;
+      cfg.faces = res.faces;
+      renderFacesOverlay();
+      syncControlsUi();
+      pushHistorySnapshot();
+    }).catch(function (err) {
+      showError(err.message);
+    });
+  }
+
+  document.addEventListener("keydown", function (ev) {
+    var tag = ev.target && ev.target.tagName ? ev.target.tagName.toLowerCase() : "";
+    if (tag === "input" || tag === "textarea" || tag === "select") return;
+    if (ev.key === "Escape") {
+      if (isDrawingManual) {
+        setManualDrawMode(false);
+      } else if (selectedFaceId !== null) {
+        selectFace(null);
+      }
+    } else if ((ev.key === "Delete" || ev.key === "Backspace") && selectedFaceId !== null) {
+      ev.preventDefault();
+      deleteSelectedFace();
+    }
+  });
+
+  var navSeq = 0;
+  function navigateInPlace(targetUrl) {
+    if (!targetUrl || targetUrl === "#") return;
+    var mySeq = ++navSeq;
+    var sep = targetUrl.indexOf("?") >= 0 ? "&" : "?";
+    fetch(targetUrl + sep + "json=1", {
+      headers: { "Accept": "application/json" },
+      credentials: "same-origin"
+    }).then(function (resp) {
+      if (!resp.ok) throw new Error("HTTP " + resp.status);
+      return resp.json();
+    }).then(function (nextCfg) {
+      if (mySeq !== navSeq) return;
+      applyPhotoPayload(nextCfg);
+      if (window.history && window.history.pushState) {
+        window.history.pushState({ socAdminPhotoCfg: nextCfg }, "", nextCfg.selfUrl || targetUrl);
+      }
+    }).catch(function () {
+      window.location.href = targetUrl;
+    });
+  }
+
+  [btnPrev, btnNext].forEach(function (navBtn) {
+    if (!navBtn) return;
+    navBtn.addEventListener("click", function (ev) {
+      if (ev.button !== 0 || ev.metaKey || ev.ctrlKey || ev.shiftKey || ev.altKey) return;
+      var href = navBtn.getAttribute("href");
+      if (!href || href === "#") {
+        ev.preventDefault();
+        return;
+      }
+      ev.preventDefault();
+      navigateInPlace(href);
+    });
+  });
+
+  window.addEventListener("popstate", function (ev) {
+    if (ev.state && ev.state.socAdminPhotoCfg) {
+      navSeq++;
+      applyPhotoPayload(ev.state.socAdminPhotoCfg);
+    }
+  });
+
+  if (btnFit) btnFit.addEventListener("click", function () { fitPhoto(true); });
+  if (btn100) btn100.addEventListener("click", function () { map.setZoom(maxZ, { animate: true }); });
+  if (btn200) btn200.addEventListener("click", function () { map.setZoom(maxZ + 1, { animate: true }); });
+
+  var wrapEl = document.getElementById("soc-photo-viewer-wrap");
+  var btnExpand = document.getElementById("btn-photo-expand");
+  if (wrapEl && btnExpand) {
+    function syncExpandLabel(expanded) {
+      btnExpand.textContent = expanded ? "Vollbild beenden" : "Vollbild";
+      window.setTimeout(function () {
+        map.invalidateSize();
+        fitPhoto(false);
+      }, 60);
+    }
+    btnExpand.addEventListener("click", function () {
+      if (document.fullscreenElement === wrapEl) {
+        document.exitFullscreen();
+        return;
+      }
+      if (wrapEl.classList.contains("is-expanded")) {
+        wrapEl.classList.remove("is-expanded");
+        syncExpandLabel(false);
+        return;
+      }
+      if (wrapEl.requestFullscreen) {
+        wrapEl.requestFullscreen().catch(function () {
+          wrapEl.classList.add("is-expanded");
+          syncExpandLabel(true);
+        });
+      } else {
+        wrapEl.classList.add("is-expanded");
+        syncExpandLabel(true);
+      }
+    });
+    document.addEventListener("fullscreenchange", function () {
+      syncExpandLabel(document.fullscreenElement === wrapEl);
+    });
+  }
+})();
+</script>
+{% endblock %}

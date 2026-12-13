@@ -14,13 +14,14 @@ from flask import (
     abort,
     current_app,
     flash,
+    jsonify,
     redirect,
     render_template,
     request,
     url_for,
 )
 from sqlalchemy import case, delete, desc, func, or_, select
-from sqlalchemy.orm import Session, selectinload
+from sqlalchemy.orm import Session, defer, selectinload
 
 from ..auth import admin_required
 from ..db import get_db, get_engine
@@ -35,7 +36,22 @@ from ..forms import (
     SendPrenotifyForm,
     SepaExportForm,
 )
-from ..helpers.photos import scan_tag_photos
+from ..helpers.faces import (
+    DEFAULT_DET_THRESHOLD,
+    FaceEngine,
+    _open_photo_rgb_matching_db,
+    clamp_det_threshold,
+    extract_aligned_embedding_for_box,
+    full_photo_polygon,
+    get_default_face_engine,
+    normalize_polygon_points,
+    scan_photo_faces,
+)
+from ..helpers.photos import (
+    compute_max_zoom,
+    has_tile_pyramid,
+    scan_tag_photos,
+)
 from ..helpers.recordings import (
     is_safe_path_component,
     scan_tag_recording,
@@ -51,6 +67,7 @@ from ..models import (
     Instance,
     Member,
     Photo,
+    PhotoFace,
     Recording,
     RecordingFile,
     Sold,
@@ -1385,14 +1402,514 @@ def tag_photo_scan_stream(tag_id: int) -> Response:
     return _streaming_text_response(_generate())
 
 
+def _resolve_face_engine() -> FaceEngine:
+    injected = current_app.extensions.get("face_engine")
+    if injected is not None:
+        return injected
+    return get_default_face_engine()
+
+
+def _split_admin_tag_description(tag: Tag) -> tuple[str, str]:
+    raw = (tag.description or "").strip()
+    if not raw:
+        return (tag.name, "")
+    if " (" in raw and raw.endswith(")"):
+        head, tail = raw.rsplit(" (", 1)
+        return (head.strip(), tail[:-1].strip())
+    return (raw, "")
+
+
+def _get_admin_tag_by_name_or_404(session: Session, tag_name: str) -> Tag:
+    tag = session.scalar(
+        select(Tag)
+        .join(Instance, Tag.instance_id == Instance.id)
+        .where(
+            Instance.name == current_app.config["INSTANCE_NAME"],
+            Tag.name == tag_name,
+        )
+    )
+    if tag is None:
+        abort(404)
+    return tag
+
+
+def _serialize_admin_faces(photo: Photo) -> list[dict]:
+    ordered = sorted(photo.faces, key=lambda f: (f.left, f.top, f.id))
+    return [
+        {
+            "id": f.id,
+            "left": f.left,
+            "top": f.top,
+            "width": f.width,
+            "height": f.height,
+            "det_score": (
+                round(float(f.det_score), 3) if f.det_score is not None else None
+            ),
+        }
+        for f in ordered
+    ]
+
+
 @bp.route("/photos.html")
 @admin_required
-def photos_placeholder() -> str:
-    return render_template(
-        "admin/placeholder.html",
-        page_title="Fotos",
-        heading="Fotoverwaltung & Who-is-Who",
+def photos_admin() -> str:
+    session = get_db()
+    engine_ok, engine_msg = _resolve_face_engine().status()
+
+    photo_counts = dict(
+        session.execute(
+            select(Photo.tag_id, func.count(Photo.id))
+            .join(Tag, Photo.tag_id == Tag.id)
+            .join(Instance, Tag.instance_id == Instance.id)
+            .where(Instance.name == current_app.config["INSTANCE_NAME"])
+            .group_by(Photo.tag_id)
+        ).all()
     )
+    tag_ids = list(photo_counts.keys())
+    tags = (
+        session.scalars(
+            select(Tag).where(Tag.id.in_(tag_ids)).order_by(desc(Tag.id))
+        ).all()
+        if tag_ids
+        else []
+    )
+
+    face_stats = (
+        {
+            row.tag_id: (int(row.photo_cnt or 0), int(row.box_cnt or 0))
+            for row in session.execute(
+                select(
+                    Photo.tag_id,
+                    func.count(func.distinct(PhotoFace.photo_id)).label("photo_cnt"),
+                    func.count(PhotoFace.id).label("box_cnt"),
+                )
+                .join(PhotoFace, PhotoFace.photo_id == Photo.id)
+                .where(Photo.tag_id.in_(tag_ids))
+                .group_by(Photo.tag_id)
+            ).all()
+        }
+        if tag_ids
+        else {}
+    )
+
+    rows = []
+    total_photos = 0
+    total_face_photos = 0
+    total_boxes = 0
+    for t in tags:
+        p_cnt = int(photo_counts.get(t.id, 0))
+        fp_cnt, b_cnt = face_stats.get(t.id, (0, 0))
+        title, season = _split_admin_tag_description(t)
+        total_photos += p_cnt
+        total_face_photos += fp_cnt
+        total_boxes += b_cnt
+        rows.append(
+            {
+                "tag": t,
+                "title": title,
+                "season": season,
+                "photo_count": p_cnt,
+                "face_photo_count": fp_cnt,
+                "box_count": b_cnt,
+            }
+        )
+
+    return render_template(
+        "admin/photos.html",
+        rows=rows,
+        total_photos=total_photos,
+        total_face_photos=total_face_photos,
+        total_boxes=total_boxes,
+        engine_ok=engine_ok,
+        engine_msg=engine_msg,
+    )
+
+
+@bp.route("/photos/<tag_name>/")
+@bp.route("/photos/<tag_name>/index.html")
+@admin_required
+def photos_whoiswho_album(tag_name: str):
+    session = get_db()
+    tag = _get_admin_tag_by_name_or_404(session, tag_name)
+    work_title, season_label = _split_admin_tag_description(tag)
+    engine_ok, engine_msg = _resolve_face_engine().status()
+    default_thresh = clamp_det_threshold(
+        current_app.config.get("FACE_DET_THRESHOLD", DEFAULT_DET_THRESHOLD)
+    )
+    photo_param = request.args.get("photo")
+
+    if photo_param:
+        photo_names = list(
+            session.scalars(
+                select(Photo.name)
+                .where(Photo.tag_id == tag.id)
+                .order_by(Photo.name)
+            ).all()
+        )
+        try:
+            target_idx = photo_names.index(photo_param)
+        except ValueError:
+            abort(404)
+
+        photo = session.scalar(
+            select(Photo)
+            .options(
+                selectinload(Photo.faces).options(
+                    defer(PhotoFace.embedding),
+                    defer(PhotoFace.landmarks),
+                ),
+            )
+            .where(Photo.tag_id == tag.id, Photo.name == photo_param)
+        )
+        if photo is None:
+            abort(404)
+
+        prev_name = photo_names[target_idx - 1] if target_idx > 0 else None
+        next_name = (
+            photo_names[target_idx + 1]
+            if target_idx + 1 < len(photo_names)
+            else None
+        )
+
+        tile_root = Path(current_app.config["TILE_PATH"])
+        tile_size = int(current_app.config["TILE_SIZE"])
+        tiles_ready = has_tile_pyramid(tile_root, photo.hash)
+        max_zoom = compute_max_zoom(photo.width, photo.height, tile_size)
+        tile_url_tpl = (
+            url_for(
+                "member.photo_tile",
+                tag_name=tag.name,
+                photo_hash=photo.hash,
+                z=999991,
+                x=999992,
+                y=999993,
+            )
+            .replace("999991", "{z}")
+            .replace("999992", "{x}")
+            .replace("999993", "{y}")
+        )
+        viewer_payload = {
+            "name": photo.name,
+            "tagName": tag.name,
+            "title": work_title,
+            "season": season_label,
+            "photographer": tag.photographer or "",
+            "photoIndex": target_idx + 1,
+            "totalPhotos": len(photo_names),
+            "width": photo.width,
+            "height": photo.height,
+            "tileSize": tile_size,
+            "maxZoom": max_zoom,
+            "tilesReady": tiles_ready,
+            "tileUrlTemplate": tile_url_tpl,
+            "fallbackUrl": url_for(
+                "member.photo_file", tag_name=tag.name, photo_name=photo.name
+            ),
+            "albumBackUrl": url_for(
+                "admin.photos_whoiswho_album", tag_name=tag.name
+            ),
+            "selfUrl": url_for(
+                "admin.photos_whoiswho_album",
+                tag_name=tag.name,
+                photo=photo.name,
+            ),
+            "prevPhoto": (
+                {
+                    "name": prev_name,
+                    "url": url_for(
+                        "admin.photos_whoiswho_album",
+                        tag_name=tag.name,
+                        photo=prev_name,
+                    ),
+                }
+                if prev_name
+                else None
+            ),
+            "nextPhoto": (
+                {
+                    "name": next_name,
+                    "url": url_for(
+                        "admin.photos_whoiswho_album",
+                        tag_name=tag.name,
+                        photo=next_name,
+                    ),
+                }
+                if next_name
+                else None
+            ),
+            "defaultThreshold": default_thresh,
+            "engineOk": engine_ok,
+            "faces": _serialize_admin_faces(photo),
+            "urls": {
+                "detectPhoto": url_for(
+                    "admin.photo_detect_single_json", tag_name=tag.name
+                ),
+                "createFace": url_for(
+                    "admin.photo_create_face_json", tag_name=tag.name
+                ),
+                "clearFaces": url_for(
+                    "admin.photo_clear_faces_json", tag_name=tag.name
+                ),
+                "deleteFaceTemplate": url_for(
+                    "admin.photo_delete_face_json",
+                    tag_name=tag.name,
+                    face_id=999999,
+                ).replace("999999", "{id}"),
+            },
+        }
+        if request.args.get("json") == "1":
+            return jsonify(viewer_payload)
+
+        return render_template(
+            "admin/photo_whoiswho.html",
+            tag=tag,
+            title=work_title,
+            season=season_label,
+            photo=photo,
+            photo_index=target_idx + 1,
+            total_photos=len(photo_names),
+            prev_name=prev_name,
+            next_name=next_name,
+            default_thresh=default_thresh,
+            engine_ok=engine_ok,
+            engine_msg=engine_msg,
+            viewer_payload=viewer_payload,
+        )
+
+    photos = session.scalars(
+        select(Photo)
+        .where(Photo.tag_id == tag.id)
+        .order_by(Photo.name)
+    ).all()
+    if not photos:
+        abort(404)
+
+    photo_ids = [p.id for p in photos]
+    boxes_by_photo = dict(
+        session.execute(
+            select(PhotoFace.photo_id, func.count(PhotoFace.id))
+            .where(PhotoFace.photo_id.in_(photo_ids))
+            .group_by(PhotoFace.photo_id)
+        ).all()
+    )
+
+    items = []
+    face_photo_count = 0
+    total_box_count = 0
+    for p in photos:
+        b_cnt = int(boxes_by_photo.get(p.id, 0))
+        if b_cnt > 0:
+            face_photo_count += 1
+        total_box_count += b_cnt
+        items.append(
+            {
+                "photo": p,
+                "box_count": b_cnt,
+            }
+        )
+
+    return render_template(
+        "admin/photo_album.html",
+        tag=tag,
+        title=work_title,
+        season=season_label,
+        items=items,
+        face_photo_count=face_photo_count,
+        total_box_count=total_box_count,
+        engine_ok=engine_ok,
+        engine_msg=engine_msg,
+    )
+
+
+@bp.route("/photos/<tag_name>/detect-photo.json", methods=["POST"])
+@admin_required
+def photo_detect_single_json(tag_name: str):
+    payload = request.get_json(silent=True) or {}
+    photo_name = str(payload.get("photo_name") or "").strip()
+    det_thresh = clamp_det_threshold(
+        payload.get("threshold"),
+        default=float(
+            current_app.config.get("FACE_DET_THRESHOLD", DEFAULT_DET_THRESHOLD)
+        ),
+    )
+
+    engine = _resolve_face_engine()
+    ok, msg = engine.status()
+    if not ok:
+        return jsonify({"ok": False, "error": msg}), 400
+
+    session = get_db()
+    tag = _get_admin_tag_by_name_or_404(session, tag_name)
+    photo = session.scalar(
+        select(Photo)
+        .options(
+            selectinload(Photo.tag),
+            selectinload(Photo.faces),
+        )
+        .where(Photo.tag_id == tag.id, Photo.name == photo_name)
+    )
+    if photo is None:
+        abort(404)
+
+    raw_poly = payload.get("polygon")
+    if raw_poly is None:
+        polygon_pts = full_photo_polygon(photo)
+    else:
+        if not isinstance(raw_poly, list) or len(raw_poly) < 3:
+            abort(400)
+        try:
+            polygon_pts = normalize_polygon_points(
+                raw_poly, photo.width, photo.height
+            )
+        except (TypeError, ValueError):
+            abort(400)
+        if len(polygon_pts) < 3:
+            abort(400)
+        xs = [pt[0] for pt in polygon_pts]
+        ys = [pt[1] for pt in polygon_pts]
+        if (max(xs) - min(xs)) < 6 or (max(ys) - min(ys)) < 6:
+            abort(400)
+
+    poly_tuples = [(pt[0], pt[1]) for pt in polygon_pts]
+    stats = scan_photo_faces(
+        session,
+        photo,
+        engine,
+        polygon=poly_tuples,
+        det_thresh=det_thresh,
+    )
+    session.commit()
+    return jsonify(
+        {
+            "ok": True,
+            "stats": stats,
+            "faces": _serialize_admin_faces(photo),
+        }
+    )
+
+
+@bp.route("/photos/<tag_name>/faces.json", methods=["POST"])
+@admin_required
+def photo_create_face_json(tag_name: str):
+    payload = request.get_json(silent=True) or {}
+    photo_name = str(payload.get("photo_name") or "").strip()
+
+    session = get_db()
+    tag = _get_admin_tag_by_name_or_404(session, tag_name)
+    photo = session.scalar(
+        select(Photo)
+        .options(
+            selectinload(Photo.tag),
+            selectinload(Photo.faces).options(
+                defer(PhotoFace.embedding),
+                defer(PhotoFace.landmarks),
+            ),
+        )
+        .where(Photo.tag_id == tag.id, Photo.name == photo_name)
+    )
+    if photo is None:
+        abort(404)
+
+    try:
+        raw_x = int(round(float(payload["left"])))
+        raw_y = int(round(float(payload["top"])))
+        raw_w = int(round(float(payload["width"])))
+        raw_h = int(round(float(payload["height"])))
+    except (KeyError, TypeError, ValueError):
+        abort(400)
+
+    x0 = max(0, min(photo.width - 4, raw_x))
+    y0 = max(0, min(photo.height - 4, raw_y))
+    w = max(4, min(photo.width - x0, raw_w))
+    h = max(4, min(photo.height - y0, raw_h))
+
+    face = PhotoFace(
+        photo_id=photo.id,
+        left=x0,
+        top=y0,
+        width=w,
+        height=h,
+        det_score=None,
+    )
+
+    engine = _resolve_face_engine()
+    if engine.status()[0]:
+        raw_photopath = (tag.photopath or "").strip()
+        src_path = Path(raw_photopath) / photo.name if raw_photopath else None
+        if src_path is not None and src_path.is_file():
+            rgb = _open_photo_rgb_matching_db(photo, src_path)
+            try:
+                emb_bytes = extract_aligned_embedding_for_box(rgb, face, engine)
+                if emb_bytes is not None:
+                    face.embedding = emb_bytes
+            finally:
+                rgb.close()
+
+    session.add(face)
+    photo.faces.append(face)
+    session.commit()
+    return jsonify(
+        {
+            "ok": True,
+            "created_id": face.id,
+            "faces": _serialize_admin_faces(photo),
+        }
+    )
+
+
+@bp.route("/photos/<tag_name>/faces/clear.json", methods=["POST"])
+@admin_required
+def photo_clear_faces_json(tag_name: str):
+    payload = request.get_json(silent=True) or {}
+    photo_name = str(payload.get("photo_name") or "").strip()
+
+    session = get_db()
+    tag = _get_admin_tag_by_name_or_404(session, tag_name)
+    photo = session.scalar(
+        select(Photo).where(Photo.tag_id == tag.id, Photo.name == photo_name)
+    )
+    if photo is None:
+        abort(404)
+
+    session.execute(delete(PhotoFace).where(PhotoFace.photo_id == photo.id))
+    session.commit()
+    return jsonify(
+        {
+            "ok": True,
+            "faces": [],
+        }
+    )
+
+
+@bp.route("/photos/<tag_name>/face/<int:face_id>/delete.json", methods=["POST"])
+@admin_required
+def photo_delete_face_json(tag_name: str, face_id: int):
+    session = get_db()
+    tag = _get_admin_tag_by_name_or_404(session, tag_name)
+    face = session.scalar(
+        select(PhotoFace)
+        .join(Photo, PhotoFace.photo_id == Photo.id)
+        .where(PhotoFace.id == face_id, Photo.tag_id == tag.id)
+    )
+    if face is None:
+        abort(404)
+
+    photo_id = face.photo_id
+    session.delete(face)
+    session.commit()
+
+    photo = session.scalar(
+        select(Photo)
+        .options(
+            selectinload(Photo.faces).options(
+                defer(PhotoFace.embedding),
+                defer(PhotoFace.landmarks),
+            )
+        )
+        .where(Photo.id == photo_id)
+    )
+    assert photo is not None
+    return jsonify({"ok": True, "faces": _serialize_admin_faces(photo)})
 
 
 @bp.route("/member/changes.html")

@@ -21,6 +21,10 @@ dependencies = [
 dev = [
     "pytest>=8.0",
 ]
+face = [
+    "numpy>=1.26",
+    "onnxruntime>=1.18",
+]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

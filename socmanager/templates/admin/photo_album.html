@@ -1,0 +1,62 @@
+{% extends "base.html" %}
+
+{% block title %}Who-is-Who: {{ tag.name }} – Schwäbischer Oratorienchor{% endblock %}
+
+{% block content %}
+<div class="d-flex flex-wrap align-items-center gap-2 mb-3">
+  <a href="{{ url_for('admin.photos_admin') }}" class="btn btn-sm btn-outline-secondary">
+    ← Zurück zur Alben-Übersicht
+  </a>
+</div>
+
+<h1 class="mb-1">{{ title }}</h1>
+<p class="text-muted small mb-3">
+  {% if season %}{{ season }} · {% endif -%}
+  <code>{{ tag.name }}</code>
+  · {{ items | length }}&nbsp;{{ "Foto" if items | length == 1 else "Fotos" }}
+  · <strong>{{ face_photo_count }}</strong>&nbsp;mit Gesichtern
+  · <strong>{{ total_box_count }}</strong>&nbsp;{{ "Gesichtsbereich" if total_box_count == 1 else "Gesichtsbereiche" }}
+</p>
+
+{% for category, message in get_flashed_messages(with_categories=true) %}
+  <div class="alert alert-{{ category }} alert-dismissible fade show" role="alert">
+    {{ message }}
+    <button type="button" class="btn-close" data-bs-dismiss="alert" aria-label="Schließen"></button>
+  </div>
+{% endfor %}
+
+{% if not engine_ok %}
+  <div class="alert alert-warning py-2 px-3 small mb-3">
+    {{ engine_msg }}
+  </div>
+{% endif %}
+
+<div class="row row-cols-2 row-cols-sm-3 row-cols-md-4 g-3 my-1">
+  {% for item in items %}
+    {% set p = item.photo %}
+    <div class="col">
+      <a href="{{ url_for('admin.photos_whoiswho_album', tag_name=tag.name, photo=p.name) }}"
+         class="card h-100 text-decoration-none soc-thumb-card{% if item.box_count > 0 %} border-success{% endif %}">
+        <div class="soc-thumb-stage">
+          <img src="{{ url_for('member.photo_file', tag_name=tag.name, photo_name=p.name, type='thumb') }}"
+               alt="{{ p.name }}"
+               loading="lazy">
+        </div>
+        <div class="card-body py-2 px-2 d-flex flex-column justify-content-between">
+          <div class="small fw-semibold text-dark text-truncate" title="{{ p.name }}">
+            {{ p.name }}
+          </div>
+          <div class="d-flex justify-content-between align-items-center gap-1 mt-1" style="font-size: 0.74rem;">
+            <span class="text-muted">{{ p.width }}×{{ p.height }}</span>
+            {% if item.box_count > 0 %}
+              <span class="badge text-bg-success">{{ item.box_count }}</span>
+            {% else %}
+              <span class="text-muted">—</span>
+            {% endif %}
+          </div>
+        </div>
+      </a>
+    </div>
+  {% endfor %}
+</div>
+{% endblock %}

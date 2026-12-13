@@ -1,4 +1,5 @@
 from pathlib import Path
+import sys
 
 
 class DefaultConfig:
@@ -20,6 +21,12 @@ class DefaultConfig:
     THUMB_PATH = SPOOL_PATH / "thumb"
     MID_PATH = SPOOL_PATH / "mid"
     TILE_PATH = SPOOL_PATH / "tiles"
+    FACE_MODELS_PATH = (
+        Path(sys.prefix).resolve().parent
+        if sys.prefix != sys.base_prefix
+        else BASE_DIR
+    ) / "models"
+    FACE_DET_THRESHOLD = 0.35
     THUMB_SIZE = 150
     MID_SIZE = 750
     TILE_SIZE = 256

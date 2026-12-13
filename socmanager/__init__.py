@@ -51,11 +51,13 @@ def create_app(test_config: dict | None = None) -> Flask:
     csrf.init_app(app)
 
     from . import db, seed
+    from .helpers import faces as faces_helper
     from .helpers import photos as photos_helper
     from .helpers import recordings as recordings_helper
 
     db.init_app(app)
     seed.init_app(app)
+    faces_helper.init_app(app)
     photos_helper.init_app(app)
     recordings_helper.init_app(app)
 

@@ -1,0 +1,431 @@
+from __future__ import annotations
+
+from pathlib import Path
+
+from PIL import Image
+from sqlalchemy import inspect, select
+from sqlalchemy.orm import Session
+
+from socmanager.helpers.faces import (
+    DetectedFace,
+    nms_detections,
+    pack_embedding,
+    plan_detection_windows,
+    polygon_intersects_rect,
+    reset_whoiswho_data,
+)
+from socmanager.helpers.photos import scan_tag_photos
+from socmanager.models import Member, Photo, PhotoFace, PhotoLabel, Tag
+from tests.conftest import set_auth_cookie
+from tests.test_photos import SAMPLE_BANNER, _prepare_distinct_photos_from_banner
+
+
+class SyntheticThresholdFaceEngine:
+    """Deterministic local FaceEngine simulating bright front-row, dim back-row, and outside-choir faces."""
+
+    model_name = "synthetic_threshold_v1"
+
+    def __init__(self) -> None:
+        self.embedding_calls = 0
+
+    def status(self) -> tuple[bool, str]:
+        return (True, "Synthetische Schwellwert-Engine aktiv.")
+
+    def detect_in_rgb(
+        self,
+        rgb_crop: Image.Image,
+        *,
+        det_thresh: float | None = None,
+    ) -> list[DetectedFace]:
+        w, h = rgb_crop.size
+        # Emit synthetic full-image detections only on the whole-ROI pass (skip 1280/640 sub-windows).
+        if w in (1280, 640):
+            return []
+        thresh = 0.35 if det_thresh is None else float(det_thresh)
+        candidates = [
+            (220, 85, 48, 56, 0.96),   # Bright front-row singer A
+            (680, 92, 50, 58, 0.88),   # Bright front-row singer B
+            (980, 110, 34, 40, 0.31),  # Dim church-shadow singer C (needs sensitive threshold <= 0.31!)
+            (500, 470, 54, 60, 0.91),  # Orchestra player at bottom (outside tilted choir polygon!)
+        ]
+        dets: list[DetectedFace] = []
+        for fx, fy, fw, fh, sc in candidates:
+            if sc < thresh:
+                continue
+            if 0 <= fx and fx + fw <= w and 0 <= fy and fy + fh <= h:
+                dets.append(
+                    DetectedFace(left=fx, top=fy, width=fw, height=fh, score=sc)
+                )
+        return dets
+
+    def extract_embedding(
+        self,
+        rgb_full: Image.Image,
+        box: tuple[int, int, int, int],
+        landmarks=None,
+    ) -> bytes | None:
+        self.embedding_calls += 1
+        bx, by, _, _ = box
+        vec = [0.0] * 16
+        vec[0] = float(bx + 1)
+        vec[1] = float(by + 1)
+        return pack_embedding(vec)
+
+
+def test_multiscale_native_640_windows_polygon_pruning_and_nms():
+    # Small partial-choir ROI -> single whole-ROI pass
+    small_wins = plan_detection_windows((100, 50, 580, 420))
+    assert small_wins == [(100, 50, 580, 420)]
+
+    # Wide panorama ROI (4000 x 1600) -> whole-ROI pass + 1280 windows + native 1:1 640px windows!
+    pano_wins = plan_detection_windows((0, 100, 4000, 1600))
+    assert pano_wins[0] == (0, 100, 4000, 1600)
+    assert any(ww == 1280 and wh == 1280 for _, _, ww, wh in pano_wins[1:])
+    assert any(ww == 640 and wh == 640 for _, _, ww, wh in pano_wins[1:])
+    assert max(wx + ww for wx, _, ww, _ in pano_wins[1:]) == 4000
+    assert max(wy + wh for _, wy, _, wh in pano_wins[1:]) == 1700
+
+    # Narrow tilted diagonal band prunes non-intersecting corner windows cleanly
+    diag_poly = [(0, 100), (400, 100), (4000, 1500), (3600, 1700)]
+    assert not polygon_intersects_rect(diag_poly, 3200, 100, 3900, 400)
+    pruned_wins = plan_detection_windows((0, 100, 4000, 1600), poly=diag_poly)
+    assert len(pruned_wins) < len(pano_wins)
+
+    # NMS deduplicates overlapping multi-scale hits and suppresses partial edge-clipped boxes
+    merged = nms_detections(
+        [
+            DetectedFace(left=300, top=120, width=60, height=70, score=0.95),
+            DetectedFace(left=304, top=122, width=58, height=68, score=0.89),
+            DetectedFace(left=315, top=130, width=25, height=30, score=0.72),
+            DetectedFace(left=520, top=120, width=60, height=70, score=0.91),
+        ]
+    )
+    assert [m.left for m in merged] == [300, 520]
+
+
+def test_ephemeral_chorbereich_threshold_tuning_cleanup_and_inplace_nav(
+    make_app, db_session: Session, soc_world: dict, tmp_path: Path
+):
+    photo_root = tmp_path / "photos"
+    album_dir = photo_root / "20261120_peri"
+    _prepare_distinct_photos_from_banner(album_dir)
+    with Image.open(album_dir / "01_chor_gesamt.jpg") as im:
+        im.crop((40, 10, 900, 400)).save(
+            album_dir / "03_kirche_aussen.jpg", "JPEG", quality=85
+        )
+
+    spool = tmp_path / "spool"
+    peri_tag: Tag = soc_world["tags"]["nachtliedperi"]
+    peri_tag.photopath = str(album_dir)
+    db_session.commit()
+
+    list(
+        scan_tag_photos(
+            db_session,
+            peri_tag,
+            thumb_root=spool / "thumb",
+            mid_root=spool / "mid",
+            tile_root=spool / "tiles",
+        )
+    )
+    db_session.commit()
+
+    p1 = db_session.scalar(
+        select(Photo).where(
+            Photo.tag_id == peri_tag.id, Photo.name == "01_chor_gesamt.jpg"
+        )
+    )
+    p3 = db_session.scalar(
+        select(Photo).where(
+            Photo.tag_id == peri_tag.id, Photo.name == "03_kirche_aussen.jpg"
+        )
+    )
+    assert p1 is not None and p3 is not None
+
+    engine = SyntheticThresholdFaceEngine()
+    app = make_app(
+        ADMIN_ONLY_LOGIN=False,
+        PHOTO_PATH=photo_root,
+        THUMB_PATH=spool / "thumb",
+        MID_PATH=spool / "mid",
+        TILE_PATH=spool / "tiles",
+    )
+    app.extensions["face_engine"] = engine
+    client = app.test_client()
+
+    # Non-admin blocked
+    clara: Member = soc_world["member"]
+    set_auth_cookie(app, client, clara)
+    assert client.get("/member/admin/photos.html").status_code == 403
+
+    # Admin opens overview & album: virgin state (no faces yet, no photo_region table in DB)
+    admin_member: Member = soc_world["admin"]
+    set_auth_cookie(app, client, admin_member)
+    r_ov = client.get("/member/admin/photos.html")
+    assert r_ov.status_code == 200
+    assert "Fotos &amp; Who-is-Who" in r_ov.get_data(as_text=True)
+
+    r_alb = client.get("/member/admin/photos/nachtliedperi/index.html")
+    assert r_alb.status_code == 200
+    assert "← Zurück zur Alben-Übersicht" in r_alb.get_data(as_text=True)
+
+    # 1. Tilted 4-corner pulpit Chorbereich polygon (y ~ 15..325) excluding bottom orchestra face (y=470)
+    #    with conservative threshold 0.55 -> catches 2 bright faces (0.96, 0.88), skips dim shadow face (0.31)!
+    tilted_poly = [[10, 15], [1400, 40], [1380, 325], [0, 305]]
+    r_det_strict = client.post(
+        "/member/admin/photos/nachtliedperi/detect-photo.json",
+        json={
+            "photo_name": "01_chor_gesamt.jpg",
+            "polygon": tilted_poly,
+            "threshold": 0.55,
+        },
+    )
+    assert r_det_strict.status_code == 200
+    faces_strict = r_det_strict.get_json()["faces"]
+    assert len(faces_strict) == 2
+    assert [f["left"] for f in faces_strict] == [220, 680]
+    calls_after_first = engine.embedding_calls
+    assert calls_after_first == 2
+
+    # 2. Lower threshold to 0.25 -> wipes old set and creates a fresh 3-box set including x=980 (score 0.31)
+    #    while reusing the 2 already-computed embeddings in memory (only 1 new embedding call)!
+    r_det_sens = client.post(
+        "/member/admin/photos/nachtliedperi/detect-photo.json",
+        json={
+            "photo_name": "01_chor_gesamt.jpg",
+            "polygon": tilted_poly,
+            "threshold": 0.25,
+        },
+    )
+    assert r_det_sens.status_code == 200
+    faces_sens = r_det_sens.get_json()["faces"]
+    assert len(faces_sens) == 3
+    assert [f["left"] for f in faces_sens] == [220, 680, 980]
+    assert engine.embedding_calls == calls_after_first + 1
+
+    # 3. Draw a manual box (+ Manuell ziehen -> det_score is None)
+    r_manual = client.post(
+        "/member/admin/photos/nachtliedperi/faces.json",
+        json={
+            "photo_name": "01_chor_gesamt.jpg",
+            "left": 1150,
+            "top": 105,
+            "width": 44,
+            "height": 52,
+        },
+    )
+    assert r_manual.status_code == 200
+    manual_id = r_manual.get_json()["created_id"]
+    faces_with_man = r_manual.get_json()["faces"]
+    assert [f["left"] for f in faces_with_man] == [220, 680, 980, 1150]
+    assert any(f["id"] == manual_id and f["det_score"] is None for f in faces_with_man)
+    assert all(
+        set(f.keys()) == {"id", "left", "top", "width", "height", "det_score"}
+        for f in faces_with_man
+    )
+
+    # 4. Re-adjusting threshold to 0.55 starts completely fresh (wipes prior boxes including manual ones)
+    r_det_fresh = client.post(
+        "/member/admin/photos/nachtliedperi/detect-photo.json",
+        json={
+            "photo_name": "01_chor_gesamt.jpg",
+            "polygon": tilted_poly,
+            "threshold": 0.55,
+        },
+    )
+    assert r_det_fresh.status_code == 200
+    faces_fresh = r_det_fresh.get_json()["faces"]
+    assert [f["left"] for f in faces_fresh] == [220, 680]
+
+    # 5. Once threshold fits: add manual box + delete a single artifact box
+    r_man_final = client.post(
+        "/member/admin/photos/nachtliedperi/faces.json",
+        json={
+            "photo_name": "01_chor_gesamt.jpg",
+            "left": 1150,
+            "top": 105,
+            "width": 44,
+            "height": 52,
+        },
+    )
+    assert r_man_final.status_code == 200
+    first_auto_id = r_man_final.get_json()["faces"][0]["id"]
+    r_del = client.post(
+        f"/member/admin/photos/nachtliedperi/face/{first_auto_id}/delete.json",
+        json={},
+    )
+    assert r_del.status_code == 200
+    assert [f["left"] for f in r_del.get_json()["faces"]] == [680, 1150]
+
+    # 6. Verify jump-free in-place JSON navigation & simplified HTML controls
+    r_single_html = client.get(
+        "/member/admin/photos/nachtliedperi/index.html?photo=01_chor_gesamt.jpg"
+    )
+    assert r_single_html.status_code == 200
+    single_html = r_single_html.get_data(as_text=True)
+    assert "← Zurück zur Alben-Übersicht" in single_html
+    assert "← Zurück zum aktuellen Album" in single_html
+    assert "Chorbereich festlegen" in single_html
+    assert "+ Chorbereich festlegen" not in single_html
+    assert "Gesichtsbereiche (" in single_html
+    assert "Alle löschen" in single_html
+    assert 'id="detect-spinner"' in single_html
+    assert "Alle vorhandenen Gesichtsbereiche auf diesem Foto werden gelöscht. Fortfahren?" in single_html
+
+    r_next_json = client.get(
+        "/member/admin/photos/nachtliedperi/index.html?photo=02_chor_ausschnitt.jpg&json=1"
+    )
+    assert r_next_json.status_code == 200
+    next_j = r_next_json.get_json()
+    assert next_j["name"] == "02_chor_ausschnitt.jpg"
+    assert next_j["faces"] == []
+    assert "region" not in next_j
+
+    # Virgin photos p2 & p3 were skipped without touching the DB
+    db_session.expire_all()
+    assert (
+        db_session.scalars(
+            select(PhotoFace).where(PhotoFace.photo_id == p3.id)
+        ).all()
+        == []
+    )
+
+    # 7. "Alle löschen" clears all Gesichtsbereiche on p1
+    r_clear_faces = client.post(
+        "/member/admin/photos/nachtliedperi/faces/clear.json",
+        json={"photo_name": "01_chor_gesamt.jpg"},
+    )
+    assert r_clear_faces.status_code == 200
+    assert r_clear_faces.get_json()["faces"] == []
+
+
+def test_real_onnx_scrfd_arcface_engine_when_models_present():
+    import pytest
+    from socmanager.config import DefaultConfig
+    from socmanager.helpers.faces import (
+        OnnxScrfdArcFaceEngine,
+        cosine_similarity,
+        unpack_embedding,
+    )
+
+    engine = OnnxScrfdArcFaceEngine(DefaultConfig.FACE_MODELS_PATH)
+    ok, reason = engine.status()
+    if not ok:
+        pytest.skip(reason)
+
+    with Image.open(SAMPLE_BANNER) as im:
+        rgb = im.convert("RGB")
+        crop = rgb.crop((0, 0, 1280, rgb.height))
+        dets_strict = engine.detect_in_rgb(crop, det_thresh=0.60)
+        dets_sensitive = engine.detect_in_rgb(crop, det_thresh=0.25)
+        assert len(dets_strict) >= 15
+        assert len(dets_sensitive) >= len(dets_strict)
+
+        e0 = unpack_embedding(
+            engine.extract_embedding(
+                crop,
+                (
+                    dets_strict[0].left,
+                    dets_strict[0].top,
+                    dets_strict[0].width,
+                    dets_strict[0].height,
+                ),
+                dets_strict[0].landmarks,
+            )
+        )
+        e0_repeat = unpack_embedding(
+            engine.extract_embedding(
+                crop,
+                (
+                    dets_strict[0].left,
+                    dets_strict[0].top,
+                    dets_strict[0].width,
+                    dets_strict[0].height,
+                ),
+                dets_strict[0].landmarks,
+            )
+        )
+        e1 = unpack_embedding(
+            engine.extract_embedding(
+                crop,
+                (
+                    dets_strict[1].left,
+                    dets_strict[1].top,
+                    dets_strict[1].width,
+                    dets_strict[1].height,
+                ),
+                dets_strict[1].landmarks,
+            )
+        )
+        assert len(e0) == 512
+        assert cosine_similarity(e0, e0_repeat) > 0.999
+        assert cosine_similarity(e0, e1) < 0.55
+
+
+def test_reset_whoiswho_and_pure_single_table_schema(
+    db_session: Session, soc_world: dict
+) -> None:
+    # Verify strict YAGNI schema: ONLY photo_face exists (no photo_region, no member_photo_pref, no premature columns)
+    db_tables = set(inspect(db_session.bind).get_table_names())
+    assert "photo_face" in db_tables
+    assert "photo_region" not in db_tables
+    assert "member_photo_pref" not in db_tables
+
+    face_cols = {c.name for c in PhotoFace.__table__.columns}
+    assert face_cols == {
+        "id",
+        "photo_id",
+        "left",
+        "top",
+        "width",
+        "height",
+        "det_score",
+        "landmarks",
+        "embedding",
+        "created_at",
+    }
+
+    peri_tag: Tag = soc_world["tags"]["nachtliedperi"]
+    photo = Photo(
+        name="reset_check.jpg",
+        hash="a" * 32,
+        tag_id=peri_tag.id,
+        width=1600,
+        height=1000,
+        size=12345,
+        thumbwidth=150,
+        thumbheight=94,
+        thumbsize=1000,
+        midwidth=750,
+        midheight=469,
+        midsize=4000,
+        allow_labels=True,
+    )
+    db_session.add(photo)
+    db_session.flush()
+    db_session.add(
+        PhotoLabel(
+            photo_id=photo.id,
+            left=10,
+            top=20,
+            width=30,
+            height=40,
+            text="Clara Sängerin",
+        )
+    )
+    db_session.add(
+        PhotoFace(
+            photo_id=photo.id,
+            left=100,
+            top=200,
+            width=50,
+            height=60,
+            det_score=0.91,
+        )
+    )
+    db_session.flush()
+
+    res = reset_whoiswho_data(db_session, soc_world["instance"].id)
+    assert res == {"deleted_faces": 1}
+    assert db_session.scalars(select(PhotoFace)).all() == []
+    assert len(db_session.scalars(select(PhotoLabel)).all()) == 1
