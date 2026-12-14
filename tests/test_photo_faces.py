@@ -909,3 +909,320 @@ def test_spatial_temporal_matcher_project_pool_exclusions_avatars_and_admin_edit
         f for f in r_disc.get_json()["faces"] if f["id"] == outsider_face.id
     )
     assert disc_entry["discarded"] is True and disc_entry["member_id"] is None
+
+
+def test_member_whoiswho_search_reciprocity_avatar_upload_and_5min_collab_lock(
+    make_app, db_session: Session, soc_world: dict, tmp_path: Path
+) -> None:
+    import io
+    from socmanager.helpers.whoiswho import refresh_avatars_for_members
+    from socmanager.models import MemberWhoiswho, PhotoFaceExclusion
+
+    photo_root = tmp_path / "photos"
+    spool = tmp_path / "spool"
+    album_dir = photo_root / "20261120_peri"
+    _prepare_distinct_photos_from_banner(album_dir)
+    with Image.open(SAMPLE_BANNER) as im:
+        im.convert("RGB").crop((30, 15, 1020, 440)).save(
+            album_dir / "03_chor_rechts.jpg", "JPEG", quality=85
+        )
+
+    peri_tag: Tag = soc_world["tags"]["nachtliedperi"]
+    peri_tag.photopath = str(album_dir)
+    admin_m: Member = soc_world["admin"]     # Tenor
+    clara: Member = soc_world["member"]      # Sopran
+    verein_m: Member = soc_world["verein"]   # Alt
+    if verein_m not in peri_tag.members:
+        peri_tag.members.append(verein_m)
+    db_session.commit()
+
+    list(
+        scan_tag_photos(
+            db_session,
+            peri_tag,
+            thumb_root=spool / "thumb",
+            mid_root=spool / "mid",
+            tile_root=spool / "tiles",
+        )
+    )
+    db_session.commit()
+
+    p1 = db_session.scalar(
+        select(Photo).where(
+            Photo.tag_id == peri_tag.id, Photo.name == "01_chor_gesamt.jpg"
+        )
+    )
+    p2 = db_session.scalar(
+        select(Photo).where(
+            Photo.tag_id == peri_tag.id, Photo.name == "02_chor_ausschnitt.jpg"
+        )
+    )
+    p3 = db_session.scalar(
+        select(Photo).where(
+            Photo.tag_id == peri_tag.id, Photo.name == "03_chor_rechts.jpg"
+        )
+    )
+    assert p1 is not None and p2 is not None and p3 is not None
+
+    # p1 has:
+    # - f_admin_fixed: admin_m confirmed by admin_m (frozen!)
+    # - f_clara_auto: clara auto-matched (unfixed: confirmed_by_id is None)
+    # - f_unmatched: unassigned box (must stay hidden on read-only concert photo view!)
+    f_admin_fixed = PhotoFace(
+        photo_id=p1.id,
+        left=120,
+        top=100,
+        width=60,
+        height=60,
+        det_score=0.95,
+        member_id=admin_m.id,
+        confirmed_by_id=admin_m.id,
+    )
+    f_clara_auto = PhotoFace(
+        photo_id=p1.id,
+        left=320,
+        top=100,
+        width=60,
+        height=60,
+        det_score=0.89,
+        member_id=clara.id,
+        confirmed_by_id=None,
+        match_score=0.74,
+    )
+    f_unmatched = PhotoFace(
+        photo_id=p1.id,
+        left=520,
+        top=100,
+        width=60,
+        height=60,
+        det_score=0.84,
+        member_id=None,
+    )
+    # p2 and p3 each have one auto-matched box for clara (1 per photo!) to test not_me & discard
+    f_clara_p2_a = PhotoFace(
+        photo_id=p2.id,
+        left=150,
+        top=110,
+        width=64,
+        height=64,
+        det_score=0.91,
+        member_id=clara.id,
+        match_score=0.77,
+    )
+    f_clara_p2_b = PhotoFace(
+        photo_id=p3.id,
+        left=350,
+        top=110,
+        width=64,
+        height=64,
+        det_score=0.81,
+        member_id=clara.id,
+        match_score=0.61,
+    )
+    db_session.add_all(
+        [f_admin_fixed, f_clara_auto, f_unmatched, f_clara_p2_a, f_clara_p2_b]
+    )
+    db_session.commit()
+
+    app = make_app(
+        ADMIN_ONLY_LOGIN=False,
+        PHOTO_PATH=photo_root,
+        THUMB_PATH=spool / "thumb",
+        MID_PATH=spool / "mid",
+        TILE_PATH=spool / "tiles",
+    )
+    with app.app_context():
+        refresh_avatars_for_members(db_session, [admin_m.id, clara.id])
+        db_session.commit()
+
+    client_clara = app.test_client()
+    client_verein = app.test_client()
+    set_auth_cookie(app, client_clara, clara)
+    set_auth_cookie(app, client_verein, verein_m)
+
+    # 1. Privacy technical notes & separate Who-is-Who FAQ render cleanly
+    r_priv = client_clara.get("/member/privacy.html")
+    assert r_priv.status_code == 200
+    assert "ausschließlich zur Anzeige" in r_priv.get_data(as_text=True)
+
+    r_faq = client_clara.get("/member/whoiswho-faq.html")
+    assert r_faq.status_code == 200
+    assert "nicht zum Verbessern des Matching-Prozesses" in r_faq.get_data(
+        as_text=True
+    )
+
+    # 2. Who-is-Who Search by project & voice group on /member/photos.html
+    r_search_sopran = client_clara.get(
+        "/member/photos.html?project=nachtliedperi&voice=Sopran"
+    )
+    assert r_search_sopran.status_code == 200
+    html_sopran = r_search_sopran.get_data(as_text=True)
+    assert f"{clara.firstname} {clara.lastname}" in html_sopran
+    assert f"{admin_m.firstname} {admin_m.lastname}" not in html_sopran
+
+    # Avatar endpoint returns 256x256 JPEG for clara, placeholder SVG for verein_m (no photo yet)
+    r_av_clara = client_clara.get(f"/member/whoiswho/avatar/{clara.id}")
+    assert r_av_clara.status_code == 200
+    assert r_av_clara.mimetype == "image/jpeg"
+    r_av_verein = client_clara.get(f"/member/whoiswho/avatar/{verein_m.id}")
+    assert r_av_verein.status_code == 200
+    assert r_av_verein.mimetype == "image/svg+xml"
+
+    # Face crop endpoint restricted to own faces (403 for admin's face)
+    assert (
+        client_clara.get(f"/member/whoiswho/face/{f_clara_auto.id}/crop.jpg").status_code
+        == 200
+    )
+    assert (
+        client_clara.get(f"/member/whoiswho/face/{f_admin_fixed.id}/crop.jpg").status_code
+        == 403
+    )
+
+    # 3. Default read-only concert photo view hides unmatched boxes (shows only 2 matched names)
+    r_p1_json = client_clara.get(
+        "/member/photos/nachtliedperi/index.html?photo=01_chor_gesamt.jpg&json=1"
+    )
+    assert r_p1_json.status_code == 200
+    p1_j = r_p1_json.get_json()
+    assert [lbl["text"] for lbl in p1_j["labels"]] == [
+        f"{admin_m.firstname} {admin_m.lastname}",
+        f"{clara.firstname} {clara.lastname}",
+    ]
+    assert p1_j["collab"]["available"] is True
+    assert p1_j["collab"]["unmatchedCount"] == 1
+    assert p1_j["collab"]["unfixedCount"] == 1
+
+    # 4. Own crop actions: confirm ("Das bin ich"), set_avatar, not_me, discard, custom upload & reset
+    client_clara.post(
+        f"/member/whoiswho/face/{f_clara_auto.id}/action",
+        data={"action": "confirm"},
+    )
+    db_session.expire_all()
+    assert db_session.get(PhotoFace, f_clara_auto.id).confirmed_by_id == clara.id
+
+    client_clara.post(
+        f"/member/whoiswho/face/{f_clara_p2_a.id}/action",
+        data={"action": "not_me"},
+    )
+    db_session.expire_all()
+    assert db_session.get(PhotoFace, f_clara_p2_a.id).member_id is None
+    assert (
+        db_session.get(PhotoFaceExclusion, (f_clara_p2_a.id, clara.id)) is not None
+    )
+
+    client_clara.post(
+        f"/member/whoiswho/face/{f_clara_p2_b.id}/action",
+        data={"action": "discard"},
+    )
+    db_session.expire_all()
+    assert db_session.get(PhotoFace, f_clara_p2_b.id).discarded is True
+
+    # Custom display-only avatar upload (resized to 256x256 JPEG, zero vector stored)
+    custom_buf = io.BytesIO()
+    Image.new("RGB", (400, 300), (40, 90, 160)).save(custom_buf, format="PNG")
+    custom_buf.seek(0)
+    r_up = client_clara.post(
+        "/member/whoiswho/avatar/upload",
+        data={"avatar_file": (custom_buf, "portrait.png")},
+        content_type="multipart/form-data",
+    )
+    assert r_up.status_code == 302
+    db_session.expire_all()
+    pref_up = db_session.get(MemberWhoiswho, clara.id)
+    assert pref_up is not None and pref_up.avatar_source == "upload"
+    with Image.open(io.BytesIO(pref_up.avatar_jpeg)) as up_im:
+        assert up_im.size == (256, 256)
+
+    # 5. Reciprocal opt-out toggle: Clara turns Who-is-Who OFF
+    client_clara.post("/member/whoiswho/toggle", data={"enabled": "0"})
+    r_clara_off = client_clara.get("/member/photos.html")
+    assert "Who-is-Who ist für Dich deaktiviert." in r_clara_off.get_data(
+        as_text=True
+    )
+    assert client_clara.get(f"/member/whoiswho/avatar/{admin_m.id}").status_code == 403
+    # Concert photo view shows 0 labels to opted-out Clara!
+    assert (
+        client_clara.get(
+            "/member/photos/nachtliedperi/index.html?photo=01_chor_gesamt.jpg&json=1"
+        ).get_json()["labels"]
+        == []
+    )
+    # Meanwhile, for Verein member (Who-is-Who ON), Clara's NAME remains in project list,
+    # her avatar falls back to SVG placeholder, and her label disappears from concert photo!
+    r_verein_all = client_verein.get("/member/photos.html?project=nachtliedperi")
+    assert f"{clara.firstname} {clara.lastname}" in r_verein_all.get_data(
+        as_text=True
+    )
+    assert (
+        client_verein.get(f"/member/whoiswho/avatar/{clara.id}").mimetype
+        == "image/svg+xml"
+    )
+    assert [
+        l["text"]
+        for l in client_verein.get(
+            "/member/photos/nachtliedperi/index.html?photo=01_chor_gesamt.jpg&json=1"
+        ).get_json()["labels"]
+    ] == [f"{admin_m.firstname} {admin_m.lastname}"]
+
+    # Clara turns Who-is-Who back ON and resets avatar back to concert crop
+    client_clara.post("/member/whoiswho/toggle", data={"enabled": "1"})
+    client_clara.post("/member/whoiswho/avatar/reset")
+    db_session.expire_all()
+    assert db_session.get(MemberWhoiswho, clara.id).avatar_source == "auto"
+
+    # 6. Collaborative 5-minute exclusive photo lock
+    r_lock_a = client_clara.post(
+        "/member/photos/nachtliedperi/collab/lock.json",
+        json={"photo_name": "01_chor_gesamt.jpg"},
+    )
+    assert r_lock_a.status_code == 200
+    assert r_lock_a.get_json()["remaining_seconds"] > 290
+
+    # Concurrent attempt by verein_m is blocked with HTTP 409 naming Clara!
+    r_lock_b = client_verein.post(
+        "/member/photos/nachtliedperi/collab/lock.json",
+        json={"photo_name": "01_chor_gesamt.jpg"},
+    )
+    assert r_lock_b.status_code == 409
+    assert f"{clara.firstname} {clara.lastname}" in r_lock_b.get_json()["error"]
+
+    # Clara cannot overwrite already-fixed f_admin_fixed (403)
+    r_overwrite_fixed = client_clara.post(
+        "/member/photos/nachtliedperi/collab/assign.json",
+        json={
+            "photo_name": "01_chor_gesamt.jpg",
+            "face_id": f_admin_fixed.id,
+            "action": "assign",
+            "member_id": verein_m.id,
+        },
+    )
+    assert r_overwrite_fixed.status_code == 403
+
+    # Clara fills unmatched box with verein_m -> succeeds, freezes confirmed_by_id = clara.id, resets timer!
+    r_assign_unmatched = client_clara.post(
+        "/member/photos/nachtliedperi/collab/assign.json",
+        json={
+            "photo_name": "01_chor_gesamt.jpg",
+            "face_id": f_unmatched.id,
+            "action": "assign",
+            "member_id": verein_m.id,
+        },
+    )
+    assert r_assign_unmatched.status_code == 200
+    assert len(r_assign_unmatched.get_json()["labels"]) == 3
+
+    # Clara clicks Fertig (releases lock) -> verein_m can immediately acquire the lock!
+    assert (
+        client_clara.post(
+            "/member/photos/nachtliedperi/collab/release.json",
+            json={"photo_name": "01_chor_gesamt.jpg"},
+        ).status_code
+        == 200
+    )
+    assert (
+        client_verein.post(
+            "/member/photos/nachtliedperi/collab/lock.json",
+            json={"photo_name": "01_chor_gesamt.jpg"},
+        ).status_code
+        == 200
+    )

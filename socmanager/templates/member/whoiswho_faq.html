@@ -1,0 +1,61 @@
+{% extends "base.html" %}
+
+{% block title %}Who-is-Who: Anleitung &amp; FAQ – Schwäbischer Oratorienchor{% endblock %}
+
+{% block content %}
+<div class="mb-3">
+  <a href="{{ url_for('member.photos') }}" class="btn btn-sm btn-outline-secondary">
+    ← Zurück zu Fotos &amp; Who-is-Who
+  </a>
+</div>
+
+<h1>Who-is-Who: Anleitung &amp; häufige Fragen (FAQ)</h1>
+
+<p>Bei einem großen Projektchor mit wechselnden Besetzungen und neuen Mitsängerinnen und Mitsängern ist es gar nicht so einfach, zu jedem Gesicht den passenden Namen zu kennen. Unser chorinternes <strong>Who-is-Who</strong> im geschützten Mitgliederbereich hilft dabei auf zwei Wegen: über die <strong>Suche nach Projekt und Stimmgruppe</strong> sowie über die <strong>Namensanzeige beim Überfahren unserer Konzertfotos</strong>.</p>
+
+<h2>Woher stammen die Konzertfotos – und warum ist Who-is-Who standardmäßig eingeschaltet?</h2>
+
+<p>Unsere Gesamtaufnahmen von den Konzerten stammen von Fotografinnen und Fotografen, die dem Schwäbischen Oratorienchor die Bilder freundlicherweise zur Nutzung überlassen – herzlichen Dank dafür! Da solche Konzertfotos eine öffentliche Aufführung dokumentieren, an der wir als Chorsängerinnen und Chorsänger aktiv als Mitwirkende teilnehmen (und nicht als privates Publikum), bedarf die Aufnahme und Bereitstellung der Gesamtbilder selbst keiner Einzelgenehmigung.</p>
+
+<p>Etwas anderes ist es, wenn aus hochauflösenden Chorbildern einzelne Porträtausschnitte herausgelöst und im internen Who-is-Who mit Deinem Namen verknüpft werden: Hier berühren wir Dein persönliches Recht am eigenen Bild. Wir schalten die Funktion im geschlossenen Mitgliederbereich im Rahmen unseres berechtigten Vereinsinteresses am gemeinsamen Chorleben standardmäßig frei, räumen aber jedem Mitglied selbstverständlich ein <strong>jederzeitiges, vorbehaltsloses und auch rückwirkendes Widerspruchsrecht</strong> ein.</p>
+
+<h2>Was passiert, wenn ich den Schalter „Who-is-Who aktivieren“ ausschalte?</h2>
+
+<ul>
+  <li><strong>Kein Porträt &amp; keine Foto-Markierung:</strong> In der Projekt- und Stimmgruppen-Übersicht wird anstelle Deines Bildes lediglich ein neutrales Platzhalter-Symbol angezeigt; auf den großen Konzertfotos wird keine Namensmarkierung für Dich eingeblendet, und Deine Bildausschnitte werden nicht für das automatische Matching verwendet.</li>
+  <li><strong>Dein Name in der Projektliste bleibt stehen:</strong> Welche Sängerinnen und Sänger bei einem Konzert mitgewirkt haben, steht ohnehin öffentlich in jedem gedruckten Programmheft – die reine Namensnennung in der Projektliste bleibt daher erhalten, nur eben ohne Foto.</li>
+  <li><strong>Gegenseitigkeit:</strong> Solange Du Who-is-Who für Dich ausschaltest, kannst Du im Gegenzug auch selbst die Who-is-Who-Suche und die Namensmarkierungen auf den Konzertfotos nicht nutzen. Die Konzert-Fotoalben selbst kannst Du natürlich weiterhin ganz normal anschauen.</li>
+</ul>
+
+<h2>Wie wird mein Avatar ausgewählt – und was passiert mit einem eigenen hochgeladenen Bild?</h2>
+
+<p>Für jede Person wird genau <strong>ein</strong> kompaktes Avatar-Bild (<code>256×256</code> Pixel) bereitgehalten:</p>
+
+<ul>
+  <li>Solange Du nichts anderes einstellst, wählt das System automatisch einen gut aufgelösten, möglichst aktuellen Ausschnitt aus Deinen zugeordneten Konzertfotos.</li>
+  <li>Unter <strong>„Mein Avatar &amp; meine Who-is-Who-Ausschnitte“</strong> auf der Seite <a href="{{ url_for('member.photos') }}">Fotos &amp; Who-is-Who</a> kannst Du jederzeit gezielt einen anderen Konzertfoto-Ausschnitt per Klick auf <strong>„Als Avatar“</strong> festlegen.</li>
+  <li>Alternativ kannst Du dort <strong>ein eigenes Bild hochladen</strong>. Wichtig: <strong>Dein eigenes hochgeladenes Bild wird ausschließlich zur Anzeige als Avatar verwendet – nicht zum Verbessern des Matching-Prozesses.</strong> Wir berechnen aus hochgeladenen privaten Bildern bewusst keinen Erkennungsvektor und fragen auch gar nicht erst nach einer solchen Freigabe, weil wir private Fotos und unsere Konzertdaten strikt getrennt halten.</li>
+</ul>
+
+<h2>Wie kann ich meine eigenen Ausschnitte prüfen?</h2>
+
+<p>In der horizontalen Leiste Deiner erkannten Konzertfoto-Ausschnitte hast Du pro Bild drei Möglichkeiten:</p>
+
+<ul>
+  <li><strong>„Das bin ich“:</strong> Bestätigt den Treffer dauerhaft und friert die Zuordnung für künftige Suchläufe fest ein.</li>
+  <li><strong>„Das bin ich nicht“:</strong> Entfernt die Zuordnung sofort und speichert eine Sperre, damit Dir genau dieser Ausschnitt bei einem späteren Matching-Lauf nicht erneut vorgeschlagen wird.</li>
+  <li><strong>„Ausschnitt verwerfen“:</strong> Falls ein Rahmen kein brauchbares Porträt zeigt (z.&nbsp;B. verdecktes Gesicht hinter einer Notenmappe), wird der Bereich als ungeeignet gesperrt und niemandem mehr zugeordnet.</li>
+</ul>
+
+<h2>Wie funktioniert das gemeinsame Beschriften auf Konzertfotos (5-Minuten-Reservierung)?</h2>
+
+<p>Gibt es auf einem Konzertfoto noch unzugeordnete Gesichter oder noch nicht fixierte automatische Vorschläge, erscheint oberhalb des Bildes der Knopf <strong>„Beschriftungen hinzufügen“</strong>:</p>
+
+<ul>
+  <li>Beim Start wird das Foto für <strong>5&nbsp;Minuten exklusiv für Dich reserviert</strong> (ein kleiner Countdown zählt herunter und springt bei jedem Klick wieder auf <code>05:00</code>), damit nicht zwei Personen gleichzeitig am selben Foto arbeiten und sich gegenseitig überschreiben.</li>
+  <li>Zur Auswahl stehen immer ausschließlich die <strong>Teilnehmerinnen und Teilnehmer des jeweiligen Konzertprojekts</strong>, die auf diesem Foto noch nicht vergeben sind.</li>
+  <li>Bereits bestätigte (fixierte) Markierungen sind geschützt und können im gemeinschaftlichen Modus nicht versehentlich überschrieben werden. Mit Klick auf <strong>„Fertig“</strong> gibst Du das Foto sofort wieder frei.</li>
+</ul>
+
+<p class="mt-4 mb-0 text-muted small">Technische Details zur lokalen Verarbeitung auf unserem Server findest Du in den <a href="{{ url_for('member.privacy') }}">Datenschutzhinweisen im Mitgliederbereich</a>.</p>
+{% endblock %}

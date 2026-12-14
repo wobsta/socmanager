@@ -1,10 +1,262 @@
 {% extends "base.html" %}
 
-{% block title %}Fotoalben – Schwäbischer Oratorienchor{% endblock %}
+{% block title %}Fotos &amp; Who-is-Who – Schwäbischer Oratorienchor{% endblock %}
 
 {% block content %}
-<div class="d-flex flex-wrap justify-content-between align-items-baseline gap-2 mb-3">
-  <h1 class="mb-0">Fotoalben</h1>
+<div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-3">
+  <div class="d-flex flex-wrap align-items-baseline gap-2">
+    <h1 class="mb-0">Fotos &amp; Who-is-Who</h1>
+    <a href="{{ url_for('member.whoiswho_faq') }}" class="small text-decoration-none ms-1">
+      Anleitung &amp; FAQ →
+    </a>
+  </div>
+
+  <form method="post"
+        action="{{ url_for('member.whoiswho_toggle') }}"
+        class="d-flex align-items-center gap-2 bg-light border rounded px-3 py-1">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+    <input type="hidden" name="enabled" value="{{ '0' if whoiswho_on else '1' }}">
+    <div class="form-check form-switch mb-0">
+      <input class="form-check-input"
+             type="checkbox"
+             role="switch"
+             id="switch-whoiswho-toggle"
+             {% if whoiswho_on %}checked{% endif %}
+             onchange="this.form.submit()">
+      <label class="form-check-label small fw-semibold" for="switch-whoiswho-toggle">
+        Who-is-Who aktivieren
+      </label>
+    </div>
+    <noscript>
+      <button type="submit" class="btn btn-sm btn-outline-primary py-0 px-2">
+        {{ "Deaktivieren" if whoiswho_on else "Aktivieren" }}
+      </button>
+    </noscript>
+  </form>
+</div>
+
+{% for category, message in get_flashed_messages(with_categories=true) %}
+  <div class="alert alert-{{ category }} alert-dismissible fade show" role="alert">
+    {{ message }}
+    <button type="button" class="btn-close" data-bs-dismiss="alert" aria-label="Schließen"></button>
+  </div>
+{% endfor %}
+
+{% if not whoiswho_on %}
+  <div class="alert alert-secondary py-2 px-3 small mb-4">
+    <strong>Who-is-Who ist für Dich deaktiviert.</strong>
+    Für andere Chormitglieder wird bei Deinem Namen in den Projektlisten nur ein neutrales Platzhalter-Bild gezeigt,
+    und auf den Konzertfotos wird keine Namensmarkierung für Dich eingeblendet. Solange Who-is-Who ausgeschaltet ist,
+    steht Dir auch die Who-is-Who-Suche nicht zur Verfügung. Du kannst den Schalter jederzeit wieder einschalten
+    (<a href="{{ url_for('member.whoiswho_faq') }}">Details in der FAQ</a>).
+  </div>
+{% else %}
+  <!-- 1. Who-is-Who Search by Project & Voice Group -->
+  <div class="card mb-3">
+    <div class="card-header bg-light py-2 px-3 d-flex flex-wrap justify-content-between align-items-center gap-2">
+      <span class="fw-bold">Who-is-Who: Mitwirkende nach Projekt &amp; Stimmgruppe</span>
+      {% if selected_project %}
+        <span class="badge text-bg-primary">
+          {{ participants | length }}&nbsp;{{ "Person" if participants | length == 1 else "Personen" }}
+        </span>
+      {% endif %}
+    </div>
+    <div class="card-body py-3">
+      {% if project_tags %}
+        <form method="get" action="{{ url_for('member.photos') }}" class="row g-2 align-items-end mb-3">
+          <div class="col-12 col-md-7">
+            <label for="sel-whoiswho-project" class="form-label small fw-semibold mb-1">Projekt</label>
+            <select id="sel-whoiswho-project"
+                    name="project"
+                    class="form-select form-select-sm"
+                    onchange="this.form.submit()">
+              {% for pt in project_tags %}
+                <option value="{{ pt.tag.name }}"
+                        {% if selected_project and pt.tag.id == selected_project.id %}selected{% endif %}>
+                  {{ pt.title }}{% if pt.season %} ({{ pt.season }}){% endif %}
+                </option>
+              {% endfor %}
+            </select>
+          </div>
+          <div class="col-8 col-md-3">
+            <label for="sel-whoiswho-voice" class="form-label small fw-semibold mb-1">Stimmgruppe</label>
+            <select id="sel-whoiswho-voice"
+                    name="voice"
+                    class="form-select form-select-sm"
+                    onchange="this.form.submit()">
+              <option value="" {% if not selected_voice %}selected{% endif %}>Alle Stimmgruppen</option>
+              {% for v in voice_names %}
+                <option value="{{ v }}" {% if selected_voice == v %}selected{% endif %}>{{ v }}</option>
+              {% endfor %}
+            </select>
+          </div>
+          <div class="col-4 col-md-2">
+            <button type="submit" class="btn btn-sm btn-primary w-100">Anzeigen</button>
+          </div>
+        </form>
+
+        {% if participants %}
+          <div class="row row-cols-2 row-cols-sm-3 row-cols-md-4 row-cols-lg-6 g-2">
+            {% for p in participants %}
+              <div class="col">
+                <div class="soc-avatar-card h-100 d-flex flex-column">
+                  <img src="{{ url_for('member.whoiswho_avatar', member_id=p.member.id, v=p.avatar_v) }}"
+                       alt="{{ p.member.firstname }} {{ p.member.lastname }}"
+                       class="soc-avatar-img"
+                       loading="lazy">
+                  <div class="p-2 flex-grow-1 d-flex flex-column justify-content-between">
+                    <div class="small fw-semibold text-dark lh-sm">
+                      {{ p.member.firstname }} {{ p.member.lastname }}
+                    </div>
+                    {% if p.voice %}
+                      <div class="text-muted mt-1" style="font-size: 0.72rem;">{{ p.voice }}</div>
+                    {% endif %}
+                  </div>
+                </div>
+              </div>
+            {% endfor %}
+          </div>
+        {% else %}
+          <p class="small text-muted mb-0">
+            Für diese Auswahl sind keine Mitwirkenden eingetragen.
+          </p>
+        {% endif %}
+      {% else %}
+        <p class="small text-muted mb-0">Noch keine Projekte vorhanden.</p>
+      {% endif %}
+    </div>
+  </div>
+
+  <!-- 2. Own Avatar & Own Choir Photo Crops -->
+  <div id="mein-whoiswho" class="card mb-4">
+    <div class="card-header bg-light py-2 px-3 d-flex flex-wrap justify-content-between align-items-center gap-2">
+      <span class="fw-bold">Mein Avatar &amp; meine Who-is-Who-Ausschnitte</span>
+      <span class="badge text-bg-secondary">
+        {{ my_faces | length }}&nbsp;{{ "Ausschnitt" if my_faces | length == 1 else "Ausschnitte" }}
+      </span>
+    </div>
+    <div class="card-body py-3">
+      <div class="d-flex flex-wrap align-items-center gap-3 pb-3 border-bottom">
+        <img src="{{ url_for('member.whoiswho_avatar', member_id=member.id, v=my_avatar_v) }}"
+             alt="Mein Avatar"
+             class="soc-my-avatar-preview">
+        <div class="flex-grow-1" style="min-width: 15rem;">
+          <div class="small fw-semibold mb-1">
+            Aktueller Avatar:
+            {% if my_avatar_source == "upload" %}
+              <span class="badge text-bg-primary">Eigenes hochgeladenes Bild</span>
+            {% elif my_avatar_source == "face" %}
+              <span class="badge text-bg-success">Ausgewählter Konzertfoto-Ausschnitt</span>
+            {% elif my_avatar_source == "auto" %}
+              <span class="badge text-bg-info">Automatisch aus Konzertfoto</span>
+            {% else %}
+              <span class="badge text-bg-secondary">Platzhalter</span>
+            {% endif %}
+          </div>
+          <form method="post"
+                action="{{ url_for('member.whoiswho_avatar_upload') }}"
+                enctype="multipart/form-data"
+                class="d-flex flex-wrap align-items-center gap-2 mt-2">
+            <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+            <input type="file"
+                   name="avatar_file"
+                   accept="image/jpeg,image/png,image/webp"
+                   class="form-control form-control-sm"
+                   style="max-width: 18rem;"
+                   aria-label="Eigenes Avatar-Bild auswählen"
+                   required>
+            <button type="submit" class="btn btn-sm btn-outline-primary text-nowrap">
+              Eigenes Bild hochladen
+            </button>
+          </form>
+          {% if my_avatar_source in ("upload", "face") %}
+            <form method="post"
+                  action="{{ url_for('member.whoiswho_avatar_reset') }}"
+                  class="mt-1">
+              <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+              <button type="submit" class="btn btn-sm btn-link p-0 text-decoration-none small">
+                Auf automatischen Konzertfoto-Avatar zurücksetzen
+              </button>
+            </form>
+          {% endif %}
+          <div class="text-muted mt-1" style="font-size: 0.76rem;">
+            Ein eigenes hochgeladenes Bild wird <strong>ausschließlich zur Anzeige</strong> als Avatar verwendet –
+            es wird nicht für das automatische Matching ausgewertet und kein Erkennungsvektor daraus berechnet.
+          </div>
+        </div>
+      </div>
+
+      <div class="mt-3">
+        {% if my_faces %}
+          <div class="small text-muted mb-2">
+            Dir zugeordnete Ausschnitte aus unseren Konzertfotos:
+          </div>
+          <div class="soc-crop-strip">
+            {% for item in my_faces %}
+              {% set f = item.face %}
+              <div class="soc-crop-item d-flex flex-column justify-content-between">
+                <div>
+                  <a href="{{ url_for('member.photos_album', tag_name=item.tag.name, photo=item.photo.name) }}"
+                     title="Konzertfoto {{ item.photo.name }} öffnen">
+                    <img src="{{ url_for('member.whoiswho_face_crop', face_id=f.id) }}"
+                         alt="{{ item.project_title }}"
+                         class="soc-crop-thumb"
+                         loading="lazy">
+                  </a>
+                  <div class="p-2 pb-1">
+                    <div class="small fw-semibold text-truncate" title="{{ item.project_title }}">
+                      {{ item.project_title }}
+                    </div>
+                    <div class="d-flex justify-content-between align-items-center text-muted" style="font-size: 0.72rem;">
+                      <span class="text-truncate">{{ item.project_season or item.tag.name }}</span>
+                      {% if item.is_self_confirmed %}
+                        <span class="badge text-bg-success">Bestätigt</span>
+                      {% else %}
+                        <span class="badge text-bg-warning">Vorschlag</span>
+                      {% endif %}
+                    </div>
+                  </div>
+                </div>
+
+                <form method="post"
+                      action="{{ url_for('member.whoiswho_own_face_action', face_id=f.id) }}"
+                      class="p-2 pt-1 d-grid gap-1">
+                  <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+                  {% if not item.is_self_confirmed %}
+                    <button type="submit" name="action" value="confirm" class="btn btn-sm btn-success py-0">
+                      Das bin ich
+                    </button>
+                  {% endif %}
+                  {% if not item.is_selected_avatar %}
+                    <button type="submit" name="action" value="set_avatar" class="btn btn-sm btn-outline-primary py-0">
+                      Als Avatar
+                    </button>
+                  {% else %}
+                    <span class="badge text-bg-primary py-1">Aktiver Avatar</span>
+                  {% endif %}
+                  <button type="submit" name="action" value="not_me" class="btn btn-sm btn-outline-secondary py-0">
+                    Das bin ich nicht
+                  </button>
+                  <button type="submit" name="action" value="discard" class="btn btn-sm btn-outline-danger py-0">
+                    Ausschnitt verwerfen
+                  </button>
+                </form>
+              </div>
+            {% endfor %}
+          </div>
+        {% else %}
+          <p class="small text-muted mb-0">
+            Aktuell sind Dir noch keine Ausschnitte aus Konzertfotos zugeordnet.
+          </p>
+        {% endif %}
+      </div>
+    </div>
+  </div>
+{% endif %}
+
+<!-- 3. Concert Photo Albums -->
+<div class="d-flex flex-wrap justify-content-between align-items-baseline gap-2 mb-2">
+  <h2 class="h4 mb-0">Fotoalben der Konzerte</h2>
   {% if albums %}
     <span class="badge text-bg-secondary">
       {{ albums | length }}&nbsp;{{ "Album" if albums | length == 1 else "Alben" }}

@@ -19,13 +19,60 @@
 </div>
 
 <h1 class="mb-1">{{ title }}</h1>
-<p id="photo-meta-line" class="text-muted small mb-3">
+<p id="photo-meta-line" class="text-muted small mb-2">
   {% if season %}{{ season }} · {% endif -%}
   Foto <span id="meta-photo-idx">{{ photo_index }}</span> von <span id="meta-photo-total">{{ total_photos }}</span>:
   <code id="meta-photo-name">{{ photo.name }}</code>
   · <span id="meta-photo-dims">{{ photo.width }}×{{ photo.height }}</span>&nbsp;Pixel
   {%- if tag.photographer %} · Foto: {{ tag.photographer }}{% endif %}
 </p>
+
+<div id="collab-error-box" class="alert alert-warning py-1 px-2 small d-none mb-2" role="alert"></div>
+
+<div id="collab-banner"
+     class="card mb-2 bg-light border{% if not viewer_payload.collab.available %} d-none{% endif %}"
+     data-csrf="{{ csrf_token() }}">
+  <div class="card-body py-2 px-3">
+    <div id="collab-idle-bar" class="d-flex flex-wrap justify-content-between align-items-center gap-2 small">
+      <span id="collab-hint-text" class="text-muted"></span>
+      <button type="button" id="btn-collab-start" class="btn btn-sm btn-outline-primary py-0 px-2 text-nowrap">
+        Beschriftungen hinzufügen
+      </button>
+    </div>
+
+    <div id="collab-active-bar" class="d-none">
+      <div class="d-flex flex-wrap justify-content-between align-items-center gap-2 small">
+        <div class="d-flex flex-wrap align-items-center gap-2">
+          <span class="badge text-bg-primary">Bearbeitung aktiv</span>
+          <span class="font-monospace fw-semibold text-nowrap" title="Reserviert für Dich (wird bei jedem Klick auf 5:00 zurückgesetzt)">
+            ⏱ <span id="collab-countdown">05:00</span>
+          </span>
+          <span id="collab-sel-info" class="text-muted">
+            Rahmen im Bild anklicken (blau = offen, gelb = änderbar, grün = bereits fixiert)
+          </span>
+        </div>
+        <div class="d-flex flex-wrap align-items-center gap-2">
+          <div id="collab-picker-group" class="d-none d-flex flex-wrap align-items-center gap-2">
+            <select id="sel-collab-member"
+                    class="form-select form-select-sm py-0"
+                    style="min-width: 13rem; max-width: 18rem;"
+                    aria-label="Chormitglied zuordnen">
+            </select>
+            <button type="button" id="btn-collab-save" class="btn btn-sm btn-success py-0 px-2">
+              Speichern
+            </button>
+            <button type="button" id="btn-collab-clear" class="btn btn-sm btn-outline-secondary py-0 px-2 d-none">
+              Leeren
+            </button>
+          </div>
+          <button type="button" id="btn-collab-finish" class="btn btn-sm btn-outline-dark py-0 px-2">
+            Fertig
+          </button>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
 
 <div id="soc-photo-viewer-wrap" class="soc-photo-viewer-wrap mb-3">
   <div class="soc-photo-toolbar d-flex flex-wrap justify-content-between align-items-center gap-2">
@@ -132,7 +179,6 @@
   var W = cfg.width;
   var H = cfg.height;
   var maxZ = cfg.maxZoom;
-  var tileSz = cfg.tileSize || 256;
   var activeImageLayer = null;
   var imageBounds = null;
 
@@ -147,7 +193,33 @@
   });
 
   var labelsGroup = L.layerGroup();
+  var collabGroup = L.layerGroup();
   var labelsVisible = true;
+
+  var collabBanner = document.getElementById("collab-banner");
+  var collabErrBox = document.getElementById("collab-error-box");
+  var collabIdleBar = document.getElementById("collab-idle-bar");
+  var collabHintText = document.getElementById("collab-hint-text");
+  var btnCollabStart = document.getElementById("btn-collab-start");
+  var collabActiveBar = document.getElementById("collab-active-bar");
+  var collabCountdownEl = document.getElementById("collab-countdown");
+  var collabSelInfo = document.getElementById("collab-sel-info");
+  var collabPickerGroup = document.getElementById("collab-picker-group");
+  var selCollabMember = document.getElementById("sel-collab-member");
+  var btnCollabSave = document.getElementById("btn-collab-save");
+  var btnCollabClear = document.getElementById("btn-collab-clear");
+  var btnCollabFinish = document.getElementById("btn-collab-finish");
+  var csrfToken = collabBanner ? collabBanner.getAttribute("data-csrf") : "";
+
+  var collabActive = false;
+  var collabFaces = [];
+  var collabParticipants = [];
+  var selectedCollabFaceId = null;
+  var collabLayersById = {};
+  var collabSecondsLeft = 0;
+  var collabTimerHandle = null;
+  var lastPingMs = 0;
+
   var zoomBadge = document.getElementById("photo-zoom-pct");
   var btnFit = document.getElementById("btn-photo-fit");
   var btn100 = document.getElementById("btn-photo-100");
@@ -165,6 +237,44 @@
   var metaTotal = document.getElementById("meta-photo-total");
   var metaName = document.getElementById("meta-photo-name");
   var metaDims = document.getElementById("meta-photo-dims");
+
+  function showCollabError(msg) {
+    if (!collabErrBox) return;
+    if (!msg) {
+      collabErrBox.classList.add("d-none");
+      collabErrBox.textContent = "";
+    } else {
+      collabErrBox.textContent = msg;
+      collabErrBox.classList.remove("d-none");
+    }
+  }
+
+  function postCollabJson(url, payload) {
+    showCollabError("");
+    return fetch(url, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        "X-CSRFToken": csrfToken
+      },
+      credentials: "same-origin",
+      body: JSON.stringify(payload)
+    }).then(function (resp) {
+      return resp.json().catch(function () { return {}; }).then(function (data) {
+        if (!resp.ok || data.ok === false) {
+          throw new Error(data.error || ("Aktion fehlgeschlagen (HTTP " + resp.status + ")."));
+        }
+        return data;
+      });
+    });
+  }
+
+  function formatCountdown(sec) {
+    var s = Math.max(0, Math.floor(sec));
+    var mm = String(Math.floor(s / 60)).padStart(2, "0");
+    var ss = String(s % 60).padStart(2, "0");
+    return mm + ":" + ss;
+  }
 
   function buildPyramidLayer(photoCfg) {
     var pW = photoCfg.width;
@@ -242,7 +352,7 @@
 
   function syncLabelsToolbarButton(labelCount) {
     if (!btnLabels) return;
-    if (labelCount > 0) {
+    if (labelCount > 0 && !collabActive) {
       btnLabels.textContent = "Who-is-Who (" + labelCount + ")";
       btnLabels.className = labelsVisible
         ? "btn btn-sm btn-warning py-0 px-2 fw-semibold"
@@ -253,38 +363,15 @@
     }
   }
 
-  function applyPhotoData(nextCfg) {
-    cfg = nextCfg;
-    W = cfg.width;
-    H = cfg.height;
-    maxZ = cfg.maxZoom;
-    tileSz = cfg.tileSize || 256;
-
-    if (activeImageLayer) {
-      map.removeLayer(activeImageLayer);
-      activeImageLayer = null;
-    }
+  function renderReadonlyLabels() {
     labelsGroup.clearLayers();
     if (map.hasLayer(labelsGroup)) {
       map.removeLayer(labelsGroup);
     }
-
-    map.setMaxBounds(null);
-    map.setMaxZoom(maxZ + 1);
-    var nw = map.unproject([0, 0], maxZ);
-    var se = map.unproject([W, H], maxZ);
-    imageBounds = L.latLngBounds(se, nw);
-
-    if (cfg.tilesReady) {
-      activeImageLayer = buildPyramidLayer(cfg).addTo(map);
-    } else {
-      activeImageLayer = L.imageOverlay(cfg.fallbackUrl, imageBounds).addTo(map);
+    if (collabActive) {
+      syncLabelsToolbarButton(0);
+      return;
     }
-
-    map.setMaxBounds(imageBounds.pad(0.35));
-    fitPhoto(false);
-    updateZoomIndicator();
-
     var labels = Array.isArray(cfg.labels) ? cfg.labels : [];
     if (labels.length > 0) {
       labels.forEach(function (lbl) {
@@ -308,6 +395,331 @@
       }
     }
     syncLabelsToolbarButton(labels.length);
+  }
+
+  function syncCollabBannerHint() {
+    if (!collabBanner || !collabHintText) return;
+    var c = cfg.collab || {};
+    var avail = !!(c.available || collabActive);
+    collabBanner.classList.toggle("d-none", !avail);
+    if (!avail) return;
+
+    var unm = c.unmatchedCount || 0;
+    var unf = c.unfixedCount || 0;
+    if (unm > 0) {
+      collabHintText.textContent = "Es gibt noch " + unm
+        + (unm === 1 ? " weitere Markierung, die" : " weitere Markierungen, die")
+        + " noch nicht zugeordnet werden " + (unm === 1 ? "konnte" : "konnten")
+        + " \u2013 weitere Markierungen ausfüllen oder vorhandene nicht fixierte Markierungen korrigieren.";
+    } else {
+      collabHintText.textContent = "Es gibt " + unf
+        + " automatisch vorgeschlagene " + (unf === 1 ? "Markierung" : "Markierungen")
+        + ", die geprüft oder korrigiert werden " + (unf === 1 ? "kann." : "können.");
+    }
+  }
+
+  function collabBoxStyle(f, isSel) {
+    if (f.locked) {
+      return {
+        color: "#22c55e",
+        weight: 1.8,
+        fillColor: "#22c55e",
+        fillOpacity: 0.10
+      };
+    }
+    if (isSel) {
+      return {
+        color: "#38bdf8",
+        weight: 3.5,
+        fillColor: "#38bdf8",
+        fillOpacity: 0.25
+      };
+    }
+    if (f.member_id) {
+      return {
+        color: "#e5b532",
+        weight: 2.3,
+        fillColor: "#e5b532",
+        fillOpacity: 0.14
+      };
+    }
+    return {
+      color: "#60a5fa",
+      weight: 2.3,
+      dashArray: "5 4",
+      fillColor: "#3b82f6",
+      fillOpacity: 0.14
+    };
+  }
+
+  function refreshLockOnInteraction() {
+    if (!collabActive || !cfg.collab || !cfg.collab.lockUrl) return;
+    collabSecondsLeft = 300;
+    if (collabCountdownEl) collabCountdownEl.textContent = formatCountdown(collabSecondsLeft);
+    var nowMs = Date.now();
+    if (nowMs - lastPingMs < 8000) return;
+    lastPingMs = nowMs;
+    postCollabJson(cfg.collab.lockUrl, { photo_name: cfg.name }).then(function (res) {
+      if (res.remaining_seconds) {
+        collabSecondsLeft = res.remaining_seconds;
+      }
+    }).catch(function () {});
+  }
+
+  function syncCollabSelectionUi() {
+    if (!collabPickerGroup || !collabSelInfo) return;
+    var face = collabFaces.find(function (f) { return f.id === selectedCollabFaceId; });
+    if (!face || face.locked) {
+      collabPickerGroup.classList.add("d-none");
+      collabSelInfo.textContent = "Offenen (blau) oder vorgeschlagenen (gelb) Rahmen im Bild anklicken";
+      return;
+    }
+
+    collabPickerGroup.classList.remove("d-none");
+    collabSelInfo.textContent = face.member_name
+      ? ("Aktuell: " + face.member_name)
+      : "Noch unbeschrifteter Rahmen:";
+
+    var usedOther = {};
+    collabFaces.forEach(function (f) {
+      if (f.id !== face.id && f.member_id) {
+        usedOther[f.member_id] = true;
+      }
+    });
+
+    if (selCollabMember) {
+      selCollabMember.innerHTML = "";
+      var ph = document.createElement("option");
+      ph.value = "";
+      ph.textContent = "\u2014 Person auswählen \u2014";
+      selCollabMember.appendChild(ph);
+
+      collabParticipants.forEach(function (p) {
+        var opt = document.createElement("option");
+        opt.value = String(p.id);
+        var lbl = p.name + (p.voice ? " (" + p.voice + ")" : "");
+        if (usedOther[p.id]) {
+          opt.disabled = true;
+          lbl += " [bereits vergeben]";
+        }
+        opt.textContent = lbl;
+        if (face.member_id === p.id) {
+          opt.selected = true;
+        }
+        selCollabMember.appendChild(opt);
+      });
+    }
+    if (btnCollabClear) {
+      btnCollabClear.classList.toggle("d-none", !face.member_id);
+    }
+  }
+
+  function renderCollabOverlay() {
+    collabGroup.clearLayers();
+    collabLayersById = {};
+    if (!collabActive) {
+      if (map.hasLayer(collabGroup)) map.removeLayer(collabGroup);
+      return;
+    }
+    collabFaces.forEach(function (f) {
+      var sw = map.unproject([f.left, f.top + f.height], maxZ);
+      var ne = map.unproject([f.left + f.width, f.top], maxZ);
+      var rect = L.rectangle(
+        L.latLngBounds(sw, ne),
+        collabBoxStyle(f, f.id === selectedCollabFaceId)
+      );
+      var tip = f.locked
+        ? ((f.member_name || "Bereits vergeben") + " (fixiert)")
+        : (f.member_name ? (f.member_name + " (klicken zum Ändern)") : "Unzugeordnet (klicken zum Beschriften)");
+      rect.bindTooltip(tip, {
+        direction: "top",
+        sticky: false,
+        className: "soc-whoiswho-tooltip"
+      });
+      rect.on("click", function (ev) {
+        L.DomEvent.stopPropagation(ev);
+        refreshLockOnInteraction();
+        if (f.locked) {
+          showCollabError("Diese Markierung wurde bereits bestätigt und kann hier nicht überschrieben werden.");
+          return;
+        }
+        showCollabError("");
+        selectedCollabFaceId = selectedCollabFaceId === f.id ? null : f.id;
+        collabFaces.forEach(function (cf) {
+          var lr = collabLayersById[cf.id];
+          if (lr) lr.setStyle(collabBoxStyle(cf, cf.id === selectedCollabFaceId));
+        });
+        syncCollabSelectionUi();
+      });
+      collabLayersById[f.id] = rect;
+      collabGroup.addLayer(rect);
+    });
+    if (!map.hasLayer(collabGroup)) {
+      collabGroup.addTo(map);
+    }
+    syncCollabSelectionUi();
+  }
+
+  function stopCollabMode(sendRelease) {
+    if (collabTimerHandle) {
+      window.clearInterval(collabTimerHandle);
+      collabTimerHandle = null;
+    }
+    var wasActive = collabActive;
+    var releaseUrl = cfg.collab ? cfg.collab.releaseUrl : null;
+    var releasedName = cfg.name;
+    collabActive = false;
+    selectedCollabFaceId = null;
+    collabFaces = [];
+    if (collabIdleBar) collabIdleBar.classList.remove("d-none");
+    if (collabActiveBar) collabActiveBar.classList.add("d-none");
+    renderCollabOverlay();
+    renderReadonlyLabels();
+    syncCollabBannerHint();
+
+    if (wasActive && sendRelease && releaseUrl) {
+      postCollabJson(releaseUrl, { photo_name: releasedName }).catch(function () {});
+    }
+  }
+
+  function startCollabTimer(initialSeconds) {
+    collabSecondsLeft = initialSeconds || 300;
+    if (collabCountdownEl) collabCountdownEl.textContent = formatCountdown(collabSecondsLeft);
+    if (collabTimerHandle) window.clearInterval(collabTimerHandle);
+    collabTimerHandle = window.setInterval(function () {
+      collabSecondsLeft -= 1;
+      if (collabCountdownEl) collabCountdownEl.textContent = formatCountdown(collabSecondsLeft);
+      if (collabSecondsLeft <= 0) {
+        stopCollabMode(true);
+        showCollabError("Die 5-Minuten-Bearbeitungszeit ist abgelaufen.");
+      }
+    }, 1000);
+  }
+
+  if (btnCollabStart) {
+    btnCollabStart.addEventListener("click", function () {
+      if (!cfg.collab || !cfg.collab.lockUrl) return;
+      btnCollabStart.disabled = true;
+      postCollabJson(cfg.collab.lockUrl, { photo_name: cfg.name }).then(function (res) {
+        lastPingMs = Date.now();
+        collabActive = true;
+        collabParticipants = res.participants || [];
+        collabFaces = res.collab_faces || [];
+        selectedCollabFaceId = null;
+        if (collabIdleBar) collabIdleBar.classList.add("d-none");
+        if (collabActiveBar) collabActiveBar.classList.remove("d-none");
+        renderReadonlyLabels();
+        renderCollabOverlay();
+        startCollabTimer(res.remaining_seconds || 300);
+      }).catch(function (err) {
+        showCollabError(err.message);
+      }).finally(function () {
+        btnCollabStart.disabled = false;
+      });
+    });
+  }
+
+  if (selCollabMember) {
+    selCollabMember.addEventListener("focus", refreshLockOnInteraction);
+    selCollabMember.addEventListener("change", refreshLockOnInteraction);
+  }
+
+  if (btnCollabSave && selCollabMember) {
+    btnCollabSave.addEventListener("click", function () {
+      if (!collabActive || selectedCollabFaceId === null || !cfg.collab) return;
+      var val = selCollabMember.value;
+      if (!val) {
+        showCollabError("Bitte zuerst eine Person aus der Liste auswählen.");
+        return;
+      }
+      btnCollabSave.disabled = true;
+      postCollabJson(cfg.collab.assignUrl, {
+        photo_name: cfg.name,
+        face_id: selectedCollabFaceId,
+        action: "assign",
+        member_id: parseInt(val, 10)
+      }).then(function (res) {
+        lastPingMs = Date.now();
+        cfg.labels = res.labels;
+        cfg.collab.unmatchedCount = res.unmatchedCount;
+        cfg.collab.unfixedCount = res.unfixedCount;
+        cfg.collab.available = (res.unmatchedCount > 0 || res.unfixedCount > 0);
+        collabFaces = res.collab_faces || [];
+        collabSecondsLeft = res.remaining_seconds || 300;
+        if (collabCountdownEl) collabCountdownEl.textContent = formatCountdown(collabSecondsLeft);
+        renderCollabOverlay();
+      }).catch(function (err) {
+        showCollabError(err.message);
+      }).finally(function () {
+        btnCollabSave.disabled = false;
+      });
+    });
+  }
+
+  if (btnCollabClear) {
+    btnCollabClear.addEventListener("click", function () {
+      if (!collabActive || selectedCollabFaceId === null || !cfg.collab) return;
+      btnCollabClear.disabled = true;
+      postCollabJson(cfg.collab.assignUrl, {
+        photo_name: cfg.name,
+        face_id: selectedCollabFaceId,
+        action: "clear"
+      }).then(function (res) {
+        lastPingMs = Date.now();
+        cfg.labels = res.labels;
+        cfg.collab.unmatchedCount = res.unmatchedCount;
+        cfg.collab.unfixedCount = res.unfixedCount;
+        cfg.collab.available = (res.unmatchedCount > 0 || res.unfixedCount > 0);
+        collabFaces = res.collab_faces || [];
+        collabSecondsLeft = res.remaining_seconds || 300;
+        if (collabCountdownEl) collabCountdownEl.textContent = formatCountdown(collabSecondsLeft);
+        renderCollabOverlay();
+      }).catch(function (err) {
+        showCollabError(err.message);
+      }).finally(function () {
+        btnCollabClear.disabled = false;
+      });
+    });
+  }
+
+  if (btnCollabFinish) {
+    btnCollabFinish.addEventListener("click", function () {
+      stopCollabMode(true);
+    });
+  }
+
+  function applyPhotoData(nextCfg) {
+    if (collabActive) {
+      stopCollabMode(true);
+    }
+    showCollabError("");
+    cfg = nextCfg;
+    W = cfg.width;
+    H = cfg.height;
+    maxZ = cfg.maxZoom;
+
+    if (activeImageLayer) {
+      map.removeLayer(activeImageLayer);
+      activeImageLayer = null;
+    }
+
+    map.setMaxBounds(null);
+    map.setMaxZoom(maxZ + 1);
+    var nw = map.unproject([0, 0], maxZ);
+    var se = map.unproject([W, H], maxZ);
+    imageBounds = L.latLngBounds(se, nw);
+
+    if (cfg.tilesReady) {
+      activeImageLayer = buildPyramidLayer(cfg).addTo(map);
+    } else {
+      activeImageLayer = L.imageOverlay(cfg.fallbackUrl, imageBounds).addTo(map);
+    }
+
+    map.setMaxBounds(imageBounds.pad(0.35));
+    fitPhoto(false);
+    updateZoomIndicator();
+    renderReadonlyLabels();
+    syncCollabBannerHint();
 
     if (metaIdx) metaIdx.textContent = String(cfg.photoIndex);
     if (metaTotal) metaTotal.textContent = String(cfg.totalPhotos);
@@ -365,6 +777,9 @@
   var navSeq = 0;
   function navigateInPlace(targetUrl) {
     if (!targetUrl || targetUrl === "#") return;
+    if (collabActive) {
+      stopCollabMode(true);
+    }
     var mySeq = ++navSeq;
     var sep = targetUrl.indexOf("?") >= 0 ? "&" : "?";
     fetch(targetUrl + sep + "json=1", {

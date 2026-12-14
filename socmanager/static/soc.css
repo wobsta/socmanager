@@ -894,6 +894,56 @@ html.soc-fullscreen .soc-footer {
   cursor: crosshair !important;
 }
 
+/* Who-is-Who participant avatar grid & own crops strip */
+.soc-avatar-card {
+  border: 1px solid #dfe5ef;
+  border-radius: 0.45rem;
+  background-color: #ffffff;
+  overflow: hidden;
+}
+
+.soc-avatar-img {
+  width: 100%;
+  aspect-ratio: 1 / 1;
+  object-fit: cover;
+  background-color: #e9eef6;
+  display: block;
+}
+
+.soc-my-avatar-preview {
+  width: 96px;
+  height: 96px;
+  border-radius: 0.45rem;
+  object-fit: cover;
+  border: 1px solid #ced4da;
+  background-color: #e9eef6;
+  flex-shrink: 0;
+}
+
+.soc-crop-strip {
+  display: flex;
+  gap: 0.75rem;
+  overflow-x: auto;
+  padding-bottom: 0.35rem;
+}
+
+.soc-crop-item {
+  width: 176px;
+  flex: 0 0 176px;
+  border: 1px solid #d7deea;
+  border-radius: 0.45rem;
+  background-color: #ffffff;
+  overflow: hidden;
+}
+
+.soc-crop-thumb {
+  width: 100%;
+  height: 132px;
+  object-fit: cover;
+  background-color: #e9eef6;
+  display: block;
+}
+
 /* Clean print output (replaces legacy POST printview toggle) */
 @media print {
   body {

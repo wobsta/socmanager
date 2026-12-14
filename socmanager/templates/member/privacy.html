@@ -19,5 +19,20 @@
 
 <p>Beim Ändern Deiner Mitgliedsdaten kannst Du Deine Adresse auf der Karte suchen. Dabei werden nur Deine Straße und Dein Ort an OpenStreetMap geschickt (ohne Deinen Namen), genau wie wenn Du Deine Adresse direkt dort suchen würdest.</p>
 
+<h2>Fotoalbum und lokale Gesichtserkennung („Who-is-Who“)</h2>
+
+<p>Im geschützten Mitgliederbereich stehen Fotos unserer Konzerte ausschließlich für aktive Chormitglieder zur Ansicht bereit. Zur Unterstützung der chorinternen Funktion „Who-is-Who“ (ein separates Mitgliederverzeichnis mit Kontaktdaten gibt es im Mitgliederbereich bewusst nicht) setzen wir eine <strong>vollständig lokal auf unserem eigenen Server laufende Gesichtserkennung</strong> ein. Es werden dabei zu keinem Zeitpunkt Fotos, Bildausschnitte oder personenbezogene Daten an externe Cloud- oder „KI“-Dienste übertragen.</p>
+
+<p>Technisch handelt es sich nicht um ein generatives KI-System, sondern um deterministische Mustererkennung mittels zweier lokal ausgeführter, fest vortrainierter neuronaler Netze (Convolutional Neural Networks) und einfacher Vektorgeometrie, ausschließlich auf unseren eigenen Konzertaufnahmen:</p>
+
+<ul>
+  <li>Zunächst wird auf einem Konzertfoto – beschränkt auf den vorab ausgewählten Chorbereich, sodass Publikum oder Orchester unberücksichtigt bleiben – die Position von Gesichtern samt fünf geometrischen Orientierungspunkten (Augen, Nase, Mundwinkel) bestimmt.</li>
+  <li>Anschließend wird der Gesichtsausschnitt anhand dieser Punkte auf ein festes Raster von <code>112×112</code> Pixeln ausgerichtet und in einen normierten Merkmalsvektor aus 512 Fließkommazahlen umgerechnet (geometrisch ein Punkt auf einer 512-dimensionalen Einheitssphäre). Aus diesem Zahlenvektor lässt sich kein Bild rekonstruieren.</li>
+  <li>Der Namensabgleich besteht danach aus dem Skalarprodukt (der Kosinus-Ähnlichkeit) zwischen diesem Vektor und bereits bestätigten Referenzvektoren aus Konzertfotos – strikt beschränkt auf die Teilnehmerinnen und Teilnehmer des jeweiligen Projekts sowie ergänzt um die feste Choraufstellung im Konzert.</li>
+  <li>Lädt ein Mitglied optional ein eigenes Avatar-Bild hoch, wird dieses <strong>ausschließlich zur Anzeige</strong> gespeichert; es wird daraus kein Merkmalsvektor berechnet und nichts mit den Konzertfoto-Daten vermischt.</li>
+</ul>
+
+<p>Du kannst der Teilnahme am Who-is-Who jederzeit (auch rückwirkend) per Schalter unter <a href="{{ url_for('member.photos') }}">Fotos &amp; Who-is-Who</a> widersprechen. Alle Details zur Bedienung findest Du in der <a href="{{ url_for('member.whoiswho_faq') }}">Who-is-Who-Anleitung &amp; FAQ</a>.</p>
+
 <p class="mt-4 mb-0">Weitere Informationen sind unter den <a href="/privacy.html">öffentlichen Hinweisen zum Datenschutz</a> zu finden.</p>
 {% endblock %}
