@@ -8,6 +8,8 @@ from sqlalchemy.orm import Session
 
 from socmanager.helpers.faces import (
     DetectedFace,
+    boxes_overlap,
+    find_overlapping_indices,
     nms_detections,
     pack_embedding,
     plan_detection_windows,
@@ -46,6 +48,7 @@ class SyntheticThresholdFaceEngine:
             (220, 85, 48, 56, 0.96),   # Bright front-row singer A
             (680, 92, 50, 58, 0.88),   # Bright front-row singer B
             (980, 110, 34, 40, 0.31),  # Dim church-shadow singer C (needs sensitive threshold <= 0.31!)
+            (1002, 120, 36, 42, 0.14), # Partial overlap with C (IoU ~0.22 < 0.42 NMS!) triggered only at threshold <= 0.14
             (500, 470, 54, 60, 0.91),  # Orchestra player at bottom (outside tilted choir polygon!)
         ]
         dets: list[DetectedFace] = []
@@ -101,6 +104,11 @@ def test_multiscale_native_640_windows_polygon_pruning_and_nms():
         ]
     )
     assert [m.left for m in merged] == [300, 520]
+
+    # Exact zero-overlap geometry helpers (touching edges allowed, positive area overlap flagged)
+    assert not boxes_overlap((10, 10, 20, 20), (30, 10, 20, 20))
+    assert boxes_overlap((10, 10, 21, 20), (30, 10, 20, 20))
+    assert find_overlapping_indices([(10, 10, 25, 25), (30, 20, 25, 25), (100, 10, 20, 20)]) == {0, 1}
 
 
 def test_ephemeral_chorbereich_threshold_tuning_cleanup_and_inplace_nav(
@@ -249,6 +257,21 @@ def test_ephemeral_chorbereich_threshold_tuning_cleanup_and_inplace_nav(
         },
     )
     assert r_man_final.status_code == 200
+
+    # Manual box overlapping an existing box is rejected with HTTP 400!
+    r_man_overlap = client.post(
+        "/member/admin/photos/nachtliedperi/faces.json",
+        json={
+            "photo_name": "01_chor_gesamt.jpg",
+            "left": 1160,
+            "top": 115,
+            "width": 40,
+            "height": 45,
+        },
+    )
+    assert r_man_overlap.status_code == 400
+    assert "Überlappende Gesichtsbereiche" in r_man_overlap.get_json()["error"]
+
     first_auto_id = r_man_final.get_json()["faces"][0]["id"]
     r_del = client.post(
         f"/member/admin/photos/nachtliedperi/face/{first_auto_id}/delete.json",
@@ -290,7 +313,51 @@ def test_ephemeral_chorbereich_threshold_tuning_cleanup_and_inplace_nav(
         == []
     )
 
-    # 7. "Alle löschen" clears all Gesichtsbereiche on p1
+    # 7. Auto-detect with ultra-low threshold 0.12 triggers an overlap conflict (x=980 & x=1002):
+    #    NOT persisted to DB yet, returned as unsaved draft with overlaps=True!
+    r_det_overlap = client.post(
+        "/member/admin/photos/nachtliedperi/detect-photo.json",
+        json={
+            "photo_name": "01_chor_gesamt.jpg",
+            "polygon": tilted_poly,
+            "threshold": 0.12,
+        },
+    )
+    assert r_det_overlap.status_code == 200
+    ov_json = r_det_overlap.get_json()
+    assert ov_json["saved"] is False
+    assert ov_json["stats"]["status"] == "overlap_conflict"
+    assert ov_json["stats"]["overlap_count"] == 2
+    draft_faces = ov_json["faces"]
+    assert len(draft_faces) == 4
+    assert [f["left"] for f in draft_faces if f["overlaps"]] == [980, 1002]
+
+    db_session.expire_all()
+    assert (
+        db_session.scalars(
+            select(PhotoFace).where(PhotoFace.photo_id == p1.id)
+        ).all()
+        == []
+    )
+
+    # Trying to save unresolved overlapping draft faces is rejected server-side with HTTP 400!
+    r_save_bad = client.post(
+        "/member/admin/photos/nachtliedperi/faces/save.json",
+        json={"photo_name": "01_chor_gesamt.jpg", "faces": draft_faces},
+    )
+    assert r_save_bad.status_code == 400
+
+    # Delete the spurious overlapping box (x=1002) and save clean resolved set via save.json!
+    resolved_draft = [f for f in draft_faces if f["left"] != 1002]
+    r_save_ok = client.post(
+        "/member/admin/photos/nachtliedperi/faces/save.json",
+        json={"photo_name": "01_chor_gesamt.jpg", "faces": resolved_draft},
+    )
+    assert r_save_ok.status_code == 200
+    assert r_save_ok.get_json()["saved"] is True
+    assert [f["left"] for f in r_save_ok.get_json()["faces"]] == [220, 680, 980]
+
+    # 8. "Alle löschen" clears all Gesichtsbereiche on p1
     r_clear_faces = client.post(
         "/member/admin/photos/nachtliedperi/faces/clear.json",
         json={"photo_name": "01_chor_gesamt.jpg"},

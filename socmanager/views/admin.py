@@ -40,11 +40,13 @@ from ..helpers.faces import (
     DEFAULT_DET_THRESHOLD,
     FaceEngine,
     _open_photo_rgb_matching_db,
+    boxes_overlap,
     clamp_det_threshold,
     extract_aligned_embedding_for_box,
     full_photo_polygon,
     get_default_face_engine,
     normalize_polygon_points,
+    save_resolved_draft_faces,
     scan_photo_faces,
 )
 from ..helpers.photos import (
@@ -1644,6 +1646,9 @@ def photos_whoiswho_album(tag_name: str):
                 "detectPhoto": url_for(
                     "admin.photo_detect_single_json", tag_name=tag.name
                 ),
+                "saveFaces": url_for(
+                    "admin.photo_save_faces_json", tag_name=tag.name
+                ),
                 "createFace": url_for(
                     "admin.photo_create_face_json", tag_name=tag.name
                 ),
@@ -1779,10 +1784,59 @@ def photo_detect_single_json(tag_name: str):
         det_thresh=det_thresh,
     )
     session.commit()
+    if not stats.get("saved", False):
+        draft_faces = stats.pop("draft_faces", [])
+        return jsonify(
+            {
+                "ok": True,
+                "saved": False,
+                "stats": stats,
+                "faces": draft_faces,
+            }
+        )
     return jsonify(
         {
             "ok": True,
+            "saved": True,
             "stats": stats,
+            "faces": _serialize_admin_faces(photo),
+        }
+    )
+
+
+@bp.route("/photos/<tag_name>/faces/save.json", methods=["POST"])
+@admin_required
+def photo_save_faces_json(tag_name: str):
+    payload = request.get_json(silent=True) or {}
+    photo_name = str(payload.get("photo_name") or "").strip()
+    raw_faces = payload.get("faces")
+    if not isinstance(raw_faces, list):
+        abort(400)
+
+    session = get_db()
+    tag = _get_admin_tag_by_name_or_404(session, tag_name)
+    photo = session.scalar(
+        select(Photo)
+        .options(
+            selectinload(Photo.tag),
+            selectinload(Photo.faces),
+        )
+        .where(Photo.tag_id == tag.id, Photo.name == photo_name)
+    )
+    if photo is None:
+        abort(404)
+
+    engine = _resolve_face_engine()
+    try:
+        save_resolved_draft_faces(session, photo, raw_faces, engine)
+    except (KeyError, TypeError, ValueError) as exc:
+        return jsonify({"ok": False, "error": str(exc)}), 400
+
+    session.commit()
+    return jsonify(
+        {
+            "ok": True,
+            "saved": True,
             "faces": _serialize_admin_faces(photo),
         }
     )
@@ -1822,6 +1876,30 @@ def photo_create_face_json(tag_name: str):
     y0 = max(0, min(photo.height - 4, raw_y))
     w = max(4, min(photo.width - x0, raw_w))
     h = max(4, min(photo.height - y0, raw_h))
+
+    new_box = (x0, y0, w, h)
+    for existing_face in photo.faces:
+        if boxes_overlap(
+            new_box,
+            (
+                existing_face.left,
+                existing_face.top,
+                existing_face.width,
+                existing_face.height,
+            ),
+        ):
+            return (
+                jsonify(
+                    {
+                        "ok": False,
+                        "error": (
+                            "Überlappende Gesichtsbereiche sind nicht erlaubt. "
+                            "Der gezogene Rahmen überlappt mit einem bestehenden Bereich."
+                        ),
+                    }
+                ),
+                400,
+            )
 
     face = PhotoFace(
         photo_id=photo.id,

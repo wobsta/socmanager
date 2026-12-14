@@ -141,6 +141,33 @@ def box_min_containment(
     return inter / smaller if smaller > 0 else 0.0
 
 
+def boxes_overlap(
+    box_a: tuple[int | float, int | float, int | float, int | float],
+    box_b: tuple[int | float, int | float, int | float, int | float],
+) -> bool:
+    """Return True if two (left, top, width, height) rectangles share a strictly positive area."""
+    ax0, ay0, aw, ah = box_a
+    bx0, by0, bw, bh = box_b
+    if aw <= 0 or ah <= 0 or bw <= 0 or bh <= 0:
+        return False
+    return min(ax0 + aw, bx0 + bw) > max(ax0, bx0) and min(ay0 + ah, by0 + bh) > max(ay0, by0)
+
+
+def find_overlapping_indices(
+    boxes: Sequence[tuple[int | float, int | float, int | float, int | float]],
+) -> set[int]:
+    """Return indices of all rectangles that overlap at least one other rectangle in boxes."""
+    overlapping: set[int] = set()
+    n = len(boxes)
+    for i in range(n):
+        bi = boxes[i]
+        for j in range(i + 1, n):
+            if boxes_overlap(bi, boxes[j]):
+                overlapping.add(i)
+                overlapping.add(j)
+    return overlapping
+
+
 def full_photo_polygon(photo: Photo) -> list[list[int]]:
     """Return default 4-corner full-image Chorbereich polygon [[0,0], [W,0], [W,H], [0,H]]."""
     return [
@@ -456,13 +483,15 @@ def scan_photo_faces(
     polygon: Sequence[tuple[int, int]],
     det_thresh: float = DEFAULT_DET_THRESHOLD,
     window_sizes: Sequence[int] = (1280, 640),
-) -> dict[str, int | float | str]:
-    """Wipe existing PhotoFace rows on photo and generate a fresh set inside polygon at det_thresh."""
+) -> dict:
+    """Detect faces inside polygon at det_thresh; persist directly only if all boxes are overlap-free."""
     threshold_used = clamp_det_threshold(det_thresh)
     if len(polygon) < 3:
         return {
             "status": "invalid_polygon",
+            "saved": False,
             "detected_boxes": 0,
+            "overlap_count": 0,
             "det_thresh": threshold_used,
         }
 
@@ -471,26 +500,14 @@ def scan_photo_faces(
     if src_path is None or not src_path.is_file():
         return {
             "status": "missing_file",
+            "saved": False,
             "detected_boxes": 0,
+            "overlap_count": 0,
             "det_thresh": threshold_used,
         }
 
     rgb = _open_photo_rgb_matching_db(photo, src_path)
     try:
-        # Cache prior embeddings in memory before clearing so threshold tuning reuses unchanged vectors
-        reusable_cache: list[tuple[tuple[float, float, float, float], bytes]] = [
-            (
-                (float(pf.left), float(pf.top), float(pf.width), float(pf.height)),
-                pf.embedding,
-            )
-            for pf in photo.faces
-            if pf.embedding is not None
-        ]
-        for pf in list(photo.faces):
-            session.delete(pf)
-            photo.faces.remove(pf)
-        session.flush()
-
         roi_bbox = polygon_bounding_box(photo, polygon)
         windows = plan_detection_windows(
             roi_bbox,
@@ -531,7 +548,51 @@ def scan_photo_faces(
                     )
                 )
 
-        merged = nms_detections(raw_detections)
+        merged = sorted(
+            nms_detections(raw_detections),
+            key=lambda d: (d.left, d.top),
+        )
+        merged_boxes = [(d.left, d.top, d.width, d.height) for d in merged]
+        overlap_idxs = find_overlapping_indices(merged_boxes)
+
+        # Cache prior embeddings in memory before clearing so threshold tuning reuses unchanged vectors
+        reusable_cache: list[tuple[tuple[float, float, float, float], bytes]] = [
+            (
+                (float(pf.left), float(pf.top), float(pf.width), float(pf.height)),
+                pf.embedding,
+            )
+            for pf in photo.faces
+            if pf.embedding is not None
+        ]
+        for pf in list(photo.faces):
+            session.delete(pf)
+            photo.faces.remove(pf)
+        session.flush()
+
+        if overlap_idxs:
+            draft_faces = [
+                {
+                    "id": -(idx + 1),
+                    "left": det.left,
+                    "top": det.top,
+                    "width": det.width,
+                    "height": det.height,
+                    "det_score": round(float(det.score), 3),
+                    "landmarks": det.landmarks,
+                    "overlaps": idx in overlap_idxs,
+                    "draft": True,
+                }
+                for idx, det in enumerate(merged)
+            ]
+            return {
+                "status": "overlap_conflict",
+                "saved": False,
+                "detected_boxes": len(merged),
+                "overlap_count": len(overlap_idxs),
+                "det_thresh": threshold_used,
+                "draft_faces": draft_faces,
+            }
+
         detected_count = 0
         for det in merged:
             d_box = (
@@ -574,11 +635,87 @@ def scan_photo_faces(
         session.flush()
         return {
             "status": "ok",
+            "saved": True,
             "detected_boxes": detected_count,
+            "overlap_count": 0,
             "det_thresh": threshold_used,
         }
     finally:
         rgb.close()
+
+
+def save_resolved_draft_faces(
+    session: Session,
+    photo: Photo,
+    raw_faces: Sequence[dict],
+    engine: FaceEngine,
+) -> list[PhotoFace]:
+    """Validate that raw_faces have zero overlaps, extract 512-D embeddings, and persist them onto photo."""
+    parsed: list[tuple[int, int, int, int, float | None, list[tuple[float, float]] | None]] = []
+    for item in raw_faces:
+        rx = int(round(float(item["left"])))
+        ry = int(round(float(item["top"])))
+        rw = int(round(float(item["width"])))
+        rh = int(round(float(item["height"])))
+        x0 = max(0, min(photo.width - 4, rx))
+        y0 = max(0, min(photo.height - 4, ry))
+        w = max(4, min(photo.width - x0, rw))
+        h = max(4, min(photo.height - y0, rh))
+        raw_sc = item.get("det_score")
+        sc = round(float(raw_sc), 4) if raw_sc is not None else None
+        raw_lm = item.get("landmarks")
+        lm: list[tuple[float, float]] | None = None
+        if isinstance(raw_lm, list) and len(raw_lm) == 5:
+            lm = [(float(pt[0]), float(pt[1])) for pt in raw_lm if len(pt) >= 2]
+            if len(lm) != 5:
+                lm = None
+        parsed.append((x0, y0, w, h, sc, lm))
+
+    overlaps = find_overlapping_indices([(x, y, w, h) for x, y, w, h, _, _ in parsed])
+    if overlaps:
+        raise ValueError(
+            "Überlappende Gesichtsbereiche können nicht gespeichert werden."
+        )
+
+    for pf in list(photo.faces):
+        session.delete(pf)
+        photo.faces.remove(pf)
+    session.flush()
+
+    raw_photopath = (photo.tag.photopath or "").strip() if photo.tag else ""
+    src_path = Path(raw_photopath) / photo.name if raw_photopath else None
+    rgb: Image.Image | None = None
+    if engine.status()[0] and src_path is not None and src_path.is_file():
+        rgb = _open_photo_rgb_matching_db(photo, src_path)
+
+    created: list[PhotoFace] = []
+    try:
+        for x0, y0, w, h, sc, lm in sorted(parsed, key=lambda t: (t[0], t[1])):
+            face = PhotoFace(
+                photo_id=photo.id,
+                left=x0,
+                top=y0,
+                width=w,
+                height=h,
+                det_score=sc,
+                landmarks=json.dumps(lm) if lm else None,
+            )
+            if rgb is not None:
+                if lm is not None:
+                    emb = engine.extract_embedding(rgb, (x0, y0, w, h), lm)
+                else:
+                    emb = extract_aligned_embedding_for_box(rgb, face, engine)
+                if emb is not None:
+                    face.embedding = emb
+            session.add(face)
+            photo.faces.append(face)
+            created.append(face)
+        session.flush()
+    finally:
+        if rgb is not None:
+            rgb.close()
+
+    return created
 
 
 class OnnxScrfdArcFaceEngine:

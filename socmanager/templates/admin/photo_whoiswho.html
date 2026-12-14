@@ -28,6 +28,7 @@
 </p>
 
 <div id="adm-error-box" class="alert alert-danger py-1 px-2 small d-none mb-2" role="alert"></div>
+<div id="adm-overlap-box" class="alert alert-danger py-1 px-2 small d-none mb-2" role="alert"></div>
 
 <div id="adm-control-bar"
      class="card mb-2 bg-light border"
@@ -76,6 +77,11 @@
           <span id="detect-btn-label">Erkennen</span>
         </button>
       </div>
+      <button type="button"
+              id="btn-save-draft"
+              class="btn btn-sm btn-success py-0 px-2 d-none">
+        Speichern
+      </button>
       <button type="button"
               id="btn-draw-manual"
               class="btn btn-sm btn-outline-success py-0 px-2">
@@ -168,6 +174,8 @@
   var imageBounds = null;
   var roiPolygon = null;
   var lastUsedThresh = null;
+  var isDraftUnsaved = false;
+  var nextDraftTempId = -10000;
   var selectedFaceId = null;
   var isDrawingManual = false;
   var drawStartPx = null;
@@ -188,6 +196,7 @@
   var faceLayersById = {};
 
   var errBox = document.getElementById("adm-error-box");
+  var overlapBox = document.getElementById("adm-overlap-box");
   var btnRoiEnable = document.getElementById("btn-roi-enable");
   var panelRoiActive = document.getElementById("panel-roi-active");
   var btnRoiClear = document.getElementById("btn-roi-clear");
@@ -198,6 +207,7 @@
   var btnDetect = document.getElementById("btn-detect-photo");
   var detectSpinner = document.getElementById("detect-spinner");
   var detectBtnLabel = document.getElementById("detect-btn-label");
+  var btnSaveDraft = document.getElementById("btn-save-draft");
   var btnDrawManual = document.getElementById("btn-draw-manual");
   var btnClearFaces = document.getElementById("btn-clear-faces");
   var zoomBadge = document.getElementById("photo-zoom-pct");
@@ -354,7 +364,35 @@
     }
   }
 
+  function boxesOverlap(a, b) {
+    if (a.width <= 0 || a.height <= 0 || b.width <= 0 || b.height <= 0) return false;
+    return Math.min(a.left + a.width, b.left + b.width) > Math.max(a.left, b.left)
+      && Math.min(a.top + a.height, b.top + b.height) > Math.max(a.top, b.top);
+  }
+
+  function recomputeOverlaps() {
+    var faces = Array.isArray(cfg.faces) ? cfg.faces : [];
+    faces.forEach(function (f) { f.overlaps = false; });
+    for (var i = 0; i < faces.length; i++) {
+      for (var j = i + 1; j < faces.length; j++) {
+        if (boxesOverlap(faces[i], faces[j])) {
+          faces[i].overlaps = true;
+          faces[j].overlaps = true;
+        }
+      }
+    }
+    return faces.filter(function (f) { return !!f.overlaps; }).length;
+  }
+
   function faceStyle(face, isSelected) {
+    if (face.overlaps) {
+      return {
+        color: "#ef4444",
+        weight: isSelected ? 4 : 2.8,
+        fillColor: "#ef4444",
+        fillOpacity: isSelected ? 0.30 : 0.18
+      };
+    }
     if (isSelected) {
       return {
         color: "#38bdf8",
@@ -448,9 +486,10 @@
         L.latLngBounds(sw, ne),
         faceStyle(f, f.id === selectedFaceId)
       );
-      var tip = (f.det_score === null
-        ? "Manuell"
-        : ("Score " + f.det_score.toFixed(2)))
+      var tip = (f.overlaps ? "ÜBERLAPPUNG \u00b7 " : "")
+        + (f.det_score === null
+          ? "Manuell"
+          : ("Score " + f.det_score.toFixed(2)))
         + " \u00b7 " + f.width + "\u00d7" + f.height + "\u00a0px";
       rect.bindTooltip(tip, {
         direction: "top",
@@ -470,6 +509,7 @@
   function syncControlsUi() {
     var hasRoi = Array.isArray(roiPolygon) && roiPolygon.length >= 3;
     var boxCount = Array.isArray(cfg.faces) ? cfg.faces.length : 0;
+    var overlapCount = recomputeOverlaps();
 
     if (btnRoiEnable) {
       btnRoiEnable.classList.toggle("d-none", hasRoi);
@@ -478,9 +518,30 @@
         : "btn btn-sm btn-primary py-0 px-2";
     }
     if (panelRoiActive) panelRoiActive.classList.toggle("d-none", !hasRoi);
-    if (panelFaceTools) panelFaceTools.classList.toggle("d-none", !(hasRoi || boxCount > 0));
+    if (panelFaceTools) panelFaceTools.classList.toggle("d-none", !(hasRoi || boxCount > 0 || isDraftUnsaved));
     if (groupDetectControls) groupDetectControls.classList.toggle("d-none", !hasRoi);
     if (lblFaceCount) lblFaceCount.textContent = String(boxCount);
+
+    if (btnSaveDraft) {
+      btnSaveDraft.classList.toggle("d-none", !isDraftUnsaved);
+      btnSaveDraft.disabled = overlapCount > 0;
+    }
+
+    if (overlapBox) {
+      if (overlapCount > 0) {
+        overlapBox.className = "alert alert-danger py-1 px-2 small mb-2";
+        overlapBox.textContent = "Warnung: " + overlapCount
+          + " Gesichtsbereiche überlappen sich (rot markiert) und können so nicht gespeichert werden. "
+          + "Bitte überlappende Rahmen anklicken und mit Entf löschen (oder Schwellwert anpassen), danach „Speichern“ klicken.";
+      } else if (isDraftUnsaved) {
+        overlapBox.className = "alert alert-info py-1 px-2 small mb-2";
+        overlapBox.textContent = "Keine Überlappungen mehr vorhanden \u2013 bitte „Speichern“ klicken, um die "
+          + boxCount + " Gesichtsbereiche zu übernehmen.";
+      } else {
+        overlapBox.className = "alert alert-danger py-1 px-2 small d-none mb-2";
+        overlapBox.textContent = "";
+      }
+    }
 
     if (btnDetect && cfg.engineOk) {
       btnDetect.className = (boxCount === 0
@@ -488,11 +549,17 @@
         : "btn btn-sm btn-outline-primary py-0 px-2") + " d-inline-flex align-items-center gap-1";
     }
     if (btnClearFaces) {
-      btnClearFaces.disabled = boxCount === 0;
+      btnClearFaces.disabled = boxCount === 0 && !isDraftUnsaved;
     }
 
     if (bottomStatus && bottomSub) {
-      if (boxCount > 0) {
+      if (overlapCount > 0) {
+        bottomStatus.textContent = overlapCount + " Überlappung(en) \u2013 nicht gespeichert";
+        bottomSub.textContent = "Rote Rahmen auflösen, dann speichern";
+      } else if (isDraftUnsaved) {
+        bottomStatus.textContent = boxCount + " Entwurfs-Bereiche (ungespeichert)";
+        bottomSub.textContent = "Bitte „Speichern“ klicken";
+      } else if (boxCount > 0) {
         var manCnt = cfg.faces.filter(function (f) { return f.det_score === null; }).length;
         bottomStatus.textContent = boxCount + (boxCount === 1 ? " Gesichtsbereich" : " Gesichtsbereiche");
         if (lastUsedThresh !== null) {
@@ -525,6 +592,7 @@
     selectedFaceId = null;
     roiPolygon = null;
     lastUsedThresh = null;
+    isDraftUnsaved = false;
     cfg = nextCfg;
     W = cfg.width;
     H = cfg.height;
@@ -553,6 +621,7 @@
     map.setMaxBounds(imageBounds.pad(0.35));
     fitPhoto(false);
     updateZoomIndicator();
+    recomputeOverlaps();
     renderRoiOverlay();
     renderFacesOverlay();
     syncControlsUi();
@@ -600,8 +669,21 @@
   if (btnRoiEnable) {
     btnRoiEnable.addEventListener("click", function () {
       var existingCount = Array.isArray(cfg.faces) ? cfg.faces.length : 0;
+      if (isDraftUnsaved && (!Array.isArray(cfg.faces) || cfg.faces.length === 0)) {
+        isDraftUnsaved = false;
+      }
       if (existingCount > 0) {
         if (!window.confirm("Alle vorhandenen Gesichtsbereiche auf diesem Foto werden gelöscht. Fortfahren?")) {
+          return;
+        }
+        if (isDraftUnsaved) {
+          isDraftUnsaved = false;
+          selectedFaceId = null;
+          cfg.faces = [];
+          roiPolygon = fullPhotoPolygon();
+          renderRoiOverlay();
+          renderFacesOverlay();
+          syncControlsUi();
           return;
         }
         btnRoiEnable.disabled = true;
@@ -609,6 +691,7 @@
           photo_name: cfg.name
         }).then(function (res) {
           selectedFaceId = null;
+          isDraftUnsaved = false;
           cfg.faces = res.faces;
           roiPolygon = fullPhotoPolygon();
           renderRoiOverlay();
@@ -636,6 +719,13 @@
       roiPolygon = null;
       lastUsedThresh = null;
       renderRoiOverlay();
+      if (isDraftUnsaved) {
+        isDraftUnsaved = false;
+        cfg.faces = [];
+        renderFacesOverlay();
+        syncControlsUi();
+        return;
+      }
       if (Array.isArray(cfg.faces) && cfg.faces.length > 0) {
         postJson(cfg.urls.clearFaces, {
           photo_name: cfg.name
@@ -679,10 +769,14 @@
       }).then(function (res) {
         selectedFaceId = null;
         lastUsedThresh = preferredThresh;
+        isDraftUnsaved = res.saved === false;
         cfg.faces = res.faces;
+        recomputeOverlaps();
         renderFacesOverlay();
         syncControlsUi();
-        pushHistorySnapshot();
+        if (!isDraftUnsaved) {
+          pushHistorySnapshot();
+        }
       }).catch(function (err) {
         showError(err.message);
       }).finally(function () {
@@ -698,6 +792,32 @@
     });
   }
 
+  if (btnSaveDraft) {
+    btnSaveDraft.addEventListener("click", function () {
+      if (!isDraftUnsaved) return;
+      if (recomputeOverlaps() > 0) {
+        showError("Überlappende Gesichtsbereiche können nicht gespeichert werden.");
+        return;
+      }
+      btnSaveDraft.disabled = true;
+      postJson(cfg.urls.saveFaces, {
+        photo_name: cfg.name,
+        faces: cfg.faces
+      }).then(function (res) {
+        isDraftUnsaved = false;
+        selectedFaceId = null;
+        cfg.faces = res.faces;
+        recomputeOverlaps();
+        renderFacesOverlay();
+        syncControlsUi();
+        pushHistorySnapshot();
+      }).catch(function (err) {
+        showError(err.message);
+        syncControlsUi();
+      });
+    });
+  }
+
   if (btnDrawManual) {
     btnDrawManual.addEventListener("click", function () {
       setManualDrawMode(!isDrawingManual);
@@ -707,6 +827,15 @@
   if (btnClearFaces) {
     btnClearFaces.addEventListener("click", function () {
       setManualDrawMode(false);
+      if (isDraftUnsaved) {
+        isDraftUnsaved = false;
+        selectedFaceId = null;
+        lastUsedThresh = null;
+        cfg.faces = [];
+        renderFacesOverlay();
+        syncControlsUi();
+        return;
+      }
       btnClearFaces.disabled = true;
       postJson(cfg.urls.clearFaces, {
         photo_name: cfg.name
@@ -760,6 +889,33 @@
     setManualDrawMode(false);
     if (bw < 6 || bh < 6) return;
 
+    var candidateBox = { left: x0, top: y0, width: bw, height: bh };
+    var existingFaces = Array.isArray(cfg.faces) ? cfg.faces : [];
+    if (existingFaces.some(function (f) { return boxesOverlap(candidateBox, f); })) {
+      showError("Überlappende Gesichtsbereiche sind nicht erlaubt. Der gezogene Rahmen überlappt mit einem bestehenden Bereich.");
+      return;
+    }
+
+    if (isDraftUnsaved) {
+      var tempId = --nextDraftTempId;
+      cfg.faces.push({
+        id: tempId,
+        left: x0,
+        top: y0,
+        width: bw,
+        height: bh,
+        det_score: null,
+        landmarks: null,
+        draft: true,
+        overlaps: false
+      });
+      selectedFaceId = tempId;
+      recomputeOverlaps();
+      renderFacesOverlay();
+      syncControlsUi();
+      return;
+    }
+
     postJson(cfg.urls.createFace, {
       photo_name: cfg.name,
       left: x0,
@@ -769,6 +925,7 @@
     }).then(function (res) {
       cfg.faces = res.faces;
       selectedFaceId = res.created_id;
+      recomputeOverlaps();
       renderFacesOverlay();
       syncControlsUi();
       pushHistorySnapshot();
@@ -780,10 +937,19 @@
   function deleteSelectedFace() {
     if (selectedFaceId === null) return;
     var targetId = selectedFaceId;
+    if (isDraftUnsaved || targetId < 0) {
+      cfg.faces = (cfg.faces || []).filter(function (f) { return f.id !== targetId; });
+      selectedFaceId = null;
+      recomputeOverlaps();
+      renderFacesOverlay();
+      syncControlsUi();
+      return;
+    }
     var delUrl = cfg.urls.deleteFaceTemplate.replace("{id}", String(targetId));
     postJson(delUrl, {}).then(function (res) {
       selectedFaceId = null;
       cfg.faces = res.faces;
+      recomputeOverlaps();
       renderFacesOverlay();
       syncControlsUi();
       pushHistorySnapshot();
@@ -810,6 +976,9 @@
   var navSeq = 0;
   function navigateInPlace(targetUrl) {
     if (!targetUrl || targetUrl === "#") return;
+    if (isDraftUnsaved && !window.confirm("Ungespeicherte Gesichtsbereiche verwerfen und zum anderen Foto wechseln?")) {
+      return;
+    }
     var mySeq = ++navSeq;
     var sep = targetUrl.indexOf("?") >= 0 ? "&" : "?";
     fetch(targetUrl + sep + "json=1", {
