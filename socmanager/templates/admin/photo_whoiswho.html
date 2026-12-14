@@ -88,9 +88,42 @@
         + Manuell ziehen
       </button>
       <button type="button"
+              id="btn-match-album"
+              class="btn btn-sm btn-outline-primary py-0 px-2 d-none">
+        Auto-Matching
+      </button>
+      <button type="button"
               id="btn-clear-faces"
               class="btn btn-sm btn-outline-danger py-0 px-2">
         Alle löschen
+      </button>
+    </div>
+  </div>
+</div>
+
+<div id="adm-face-inspector" class="card mb-2 border-info bg-light d-none">
+  <div class="card-body py-1 px-3 d-flex flex-wrap justify-content-between align-items-center gap-2 small">
+    <div class="d-flex flex-wrap align-items-center gap-2">
+      <span id="insp-badge" class="badge text-bg-secondary">Unzugeordnet</span>
+      <span id="insp-detail" class="text-muted"></span>
+    </div>
+    <div class="d-flex flex-wrap align-items-center gap-2">
+      <select id="sel-assign-member"
+              class="form-select form-select-sm py-0"
+              style="min-width: 14rem; max-width: 19rem;"
+              aria-label="Projektteilnehmer zuordnen">
+      </select>
+      <button type="button" id="btn-face-assign" class="btn btn-sm btn-success py-0 px-2">
+        Fixieren
+      </button>
+      <button type="button" id="btn-face-unassign" class="btn btn-sm btn-outline-secondary py-0 px-2 d-none">
+        Zuordnung lösen
+      </button>
+      <button type="button" id="btn-face-discard" class="btn btn-sm btn-outline-warning py-0 px-2">
+        Verwerfen
+      </button>
+      <button type="button" id="btn-face-delete" class="btn btn-sm btn-outline-danger py-0 px-2">
+        Rahmen löschen
       </button>
     </div>
   </div>
@@ -209,7 +242,16 @@
   var detectBtnLabel = document.getElementById("detect-btn-label");
   var btnSaveDraft = document.getElementById("btn-save-draft");
   var btnDrawManual = document.getElementById("btn-draw-manual");
+  var btnMatchAlbum = document.getElementById("btn-match-album");
   var btnClearFaces = document.getElementById("btn-clear-faces");
+  var faceInspector = document.getElementById("adm-face-inspector");
+  var inspBadge = document.getElementById("insp-badge");
+  var inspDetail = document.getElementById("insp-detail");
+  var selAssignMember = document.getElementById("sel-assign-member");
+  var btnFaceAssign = document.getElementById("btn-face-assign");
+  var btnFaceUnassign = document.getElementById("btn-face-unassign");
+  var btnFaceDiscard = document.getElementById("btn-face-discard");
+  var btnFaceDelete = document.getElementById("btn-face-delete");
   var zoomBadge = document.getElementById("photo-zoom-pct");
   var btnFit = document.getElementById("btn-photo-fit");
   var btn100 = document.getElementById("btn-photo-100");
@@ -389,6 +431,7 @@
       return {
         color: "#ef4444",
         weight: isSelected ? 4 : 2.8,
+        dashArray: null,
         fillColor: "#ef4444",
         fillOpacity: isSelected ? 0.30 : 0.18
       };
@@ -397,24 +440,122 @@
       return {
         color: "#38bdf8",
         weight: 3.5,
+        dashArray: face.discarded ? "5 4" : null,
         fillColor: "#38bdf8",
         fillOpacity: 0.24
       };
     }
-    if (face.det_score === null) {
+    if (face.discarded) {
+      return {
+        color: "#9ca3af",
+        weight: 2,
+        dashArray: "5 4",
+        fillColor: "#6b7280",
+        fillOpacity: 0.18
+      };
+    }
+    if (face.confirmed_by_id) {
       return {
         color: "#22c55e",
-        weight: 2.2,
+        weight: 2.3,
+        dashArray: null,
         fillColor: "#22c55e",
-        fillOpacity: 0.10
+        fillOpacity: 0.12
+      };
+    }
+    if (face.member_id) {
+      return {
+        color: "#e5b532",
+        weight: 2.1,
+        dashArray: null,
+        fillColor: "#e5b532",
+        fillOpacity: 0.11
       };
     }
     return {
-      color: "#e5b532",
-      weight: 2,
+      color: "#93c5fd",
+      weight: 1.8,
+      dashArray: null,
       fillColor: "#1e398f",
-      fillOpacity: 0.08
+      fillOpacity: 0.07
     };
+  }
+
+  function syncFaceInspector() {
+    if (!faceInspector) return;
+    if (isDraftUnsaved || selectedFaceId === null || selectedFaceId <= 0) {
+      faceInspector.classList.add("d-none");
+      return;
+    }
+    var face = (cfg.faces || []).find(function (f) { return f.id === selectedFaceId; });
+    if (!face) {
+      faceInspector.classList.add("d-none");
+      return;
+    }
+    faceInspector.classList.remove("d-none");
+
+    if (face.discarded) {
+      inspBadge.className = "badge text-bg-secondary";
+      inspBadge.textContent = "Verworfen";
+      inspDetail.textContent = face.width + "\u00d7" + face.height + "\u00a0px (gesperrter Bereich)";
+    } else if (face.confirmed_by_id && face.member_name) {
+      inspBadge.className = "badge text-bg-success";
+      inspBadge.textContent = "Bestätigt: " + face.member_name;
+      inspDetail.textContent = (face.confirmed_by_id === face.member_id
+        ? "Selbst bestätigt"
+        : ("Bestätigt von " + (face.confirmed_by_name || ("#" + face.confirmed_by_id))))
+        + " \u00b7 " + face.width + "\u00d7" + face.height + "\u00a0px";
+    } else if (face.member_id && face.member_name) {
+      inspBadge.className = "badge text-bg-warning";
+      inspBadge.textContent = "Auto: " + face.member_name;
+      inspDetail.textContent = (face.match_score !== null && face.match_score !== undefined
+        ? ("Ähnlichkeit " + face.match_score.toFixed(2) + " \u00b7 ")
+        : "") + face.width + "\u00d7" + face.height + "\u00a0px";
+    } else {
+      inspBadge.className = "badge text-bg-info";
+      inspBadge.textContent = "Unzugeordnet";
+      inspDetail.textContent = face.width + "\u00d7" + face.height + "\u00a0px";
+    }
+
+    var usedByOther = {};
+    (cfg.faces || []).forEach(function (f) {
+      if (f.id !== face.id && f.member_id) {
+        usedByOther[f.member_id] = true;
+      }
+    });
+
+    if (selAssignMember) {
+      selAssignMember.innerHTML = "";
+      var phOpt = document.createElement("option");
+      phOpt.value = "";
+      phOpt.textContent = "\u2014 Projektteilnehmer wählen \u2014";
+      selAssignMember.appendChild(phOpt);
+
+      (cfg.participants || []).forEach(function (p) {
+        var opt = document.createElement("option");
+        opt.value = String(p.id);
+        var label = p.name + (p.voice ? " (" + p.voice + ")" : "");
+        if (usedByOther[p.id]) {
+          opt.disabled = true;
+          label += " [bereits auf Foto]";
+        }
+        opt.textContent = label;
+        if (face.member_id === p.id) {
+          opt.selected = true;
+        }
+        selAssignMember.appendChild(opt);
+      });
+    }
+
+    if (btnFaceUnassign) {
+      btnFaceUnassign.classList.toggle("d-none", !face.member_id);
+    }
+    if (btnFaceDiscard) {
+      btnFaceDiscard.textContent = face.discarded ? "Wieder freigeben" : "Verwerfen";
+      btnFaceDiscard.className = face.discarded
+        ? "btn btn-sm btn-outline-success py-0 px-2"
+        : "btn btn-sm btn-outline-warning py-0 px-2";
+    }
   }
 
   function selectFace(faceId) {
@@ -430,6 +571,7 @@
         }
       });
     }
+    syncFaceInspector();
   }
 
   function renderRoiOverlay() {
@@ -486,7 +628,20 @@
         L.latLngBounds(sw, ne),
         faceStyle(f, f.id === selectedFaceId)
       );
+      var statusLabel = "";
+      if (f.discarded) {
+        statusLabel = "Verworfen \u00b7 ";
+      } else if (f.confirmed_by_id && f.member_name) {
+        statusLabel = f.member_name + (f.confirmed_by_id === f.member_id
+          ? " (selbst bestätigt) \u00b7 "
+          : (" (bestätigt von " + (f.confirmed_by_name || "#" + f.confirmed_by_id) + ") \u00b7 "));
+      } else if (f.member_id && f.member_name) {
+        statusLabel = f.member_name + " (auto"
+          + (f.match_score !== null && f.match_score !== undefined ? " " + f.match_score.toFixed(2) : "")
+          + ") \u00b7 ";
+      }
       var tip = (f.overlaps ? "ÜBERLAPPUNG \u00b7 " : "")
+        + statusLabel
         + (f.det_score === null
           ? "Manuell"
           : ("Score " + f.det_score.toFixed(2)))
@@ -526,6 +681,10 @@
       btnSaveDraft.classList.toggle("d-none", !isDraftUnsaved);
       btnSaveDraft.disabled = overlapCount > 0;
     }
+    if (btnMatchAlbum) {
+      btnMatchAlbum.classList.toggle("d-none", isDraftUnsaved || boxCount === 0);
+    }
+    syncFaceInspector();
 
     if (overlapBox) {
       if (overlapCount > 0) {
@@ -821,6 +980,71 @@
   if (btnDrawManual) {
     btnDrawManual.addEventListener("click", function () {
       setManualDrawMode(!isDrawingManual);
+    });
+  }
+
+  if (btnMatchAlbum) {
+    btnMatchAlbum.addEventListener("click", function () {
+      if (!cfg.urls || !cfg.urls.matchPhotos) return;
+      btnMatchAlbum.disabled = true;
+      postJson(cfg.urls.matchPhotos, {
+        tag_name: cfg.tagName,
+        photo_name: cfg.name
+      }).then(function (res) {
+        if (Array.isArray(res.faces)) {
+          cfg.faces = res.faces;
+          renderFacesOverlay();
+          syncControlsUi();
+          pushHistorySnapshot();
+        }
+      }).catch(function (err) {
+        showError(err.message);
+      }).finally(function () {
+        btnMatchAlbum.disabled = false;
+      });
+    });
+  }
+
+  function updateSelectedFace(payload) {
+    if (selectedFaceId === null || selectedFaceId <= 0 || !cfg.urls || !cfg.urls.updateFaceTemplate) {
+      return;
+    }
+    var url = cfg.urls.updateFaceTemplate.replace("{id}", String(selectedFaceId));
+    postJson(url, payload).then(function (res) {
+      cfg.faces = res.faces;
+      renderFacesOverlay();
+      syncControlsUi();
+      pushHistorySnapshot();
+    }).catch(function (err) {
+      showError(err.message);
+    });
+  }
+
+  if (btnFaceAssign && selAssignMember) {
+    btnFaceAssign.addEventListener("click", function () {
+      var val = selAssignMember.value;
+      if (!val) {
+        showError("Bitte zuerst eine Person aus der Projekt-Teilnehmerliste auswählen.");
+        return;
+      }
+      updateSelectedFace({ action: "assign", member_id: parseInt(val, 10) });
+    });
+  }
+  if (btnFaceUnassign) {
+    btnFaceUnassign.addEventListener("click", function () {
+      updateSelectedFace({ action: "unassign" });
+    });
+  }
+  if (btnFaceDiscard) {
+    btnFaceDiscard.addEventListener("click", function () {
+      var face = (cfg.faces || []).find(function (f) { return f.id === selectedFaceId; });
+      if (!face) return;
+      updateSelectedFace({ action: face.discarded ? "undiscard" : "discard" });
+    });
+  }
+  if (btnFaceDelete) {
+    btnFaceDelete.addEventListener("click", function () {
+      deleteSelectedFace();
     });
   }
 

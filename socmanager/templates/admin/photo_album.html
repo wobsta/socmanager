@@ -3,10 +3,19 @@
 {% block title %}Who-is-Who: {{ tag.name }} – Schwäbischer Oratorienchor{% endblock %}
 
 {% block content %}
-<div class="d-flex flex-wrap align-items-center gap-2 mb-3">
+<div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-3">
   <a href="{{ url_for('admin.photos_admin') }}" class="btn btn-sm btn-outline-secondary">
     ← Zurück zur Alben-Übersicht
   </a>
+  {% if total_box_count > 0 %}
+    <form method="post" action="{{ url_for('admin.photos_match_post') }}" class="d-inline">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+      <input type="hidden" name="tag_name" value="{{ tag.name }}">
+      <button type="submit" class="btn btn-sm btn-primary py-0 px-2">
+        Album automatisch zuordnen
+      </button>
+    </form>
+  {% endif %}
 </div>
 
 <h1 class="mb-1">{{ title }}</h1>
@@ -16,6 +25,9 @@
   · {{ items | length }}&nbsp;{{ "Foto" if items | length == 1 else "Fotos" }}
   · <strong>{{ face_photo_count }}</strong>&nbsp;mit Gesichtern
   · <strong>{{ total_box_count }}</strong>&nbsp;{{ "Gesichtsbereich" if total_box_count == 1 else "Gesichtsbereiche" }}
+  {% if total_box_count > 0 %}
+    · <strong>{{ total_matched_count }}</strong>&nbsp;zugeordnet ({{ total_confirmed_count }}&nbsp;bestätigt)
+  {% endif %}
 </p>
 
 {% for category, message in get_flashed_messages(with_categories=true) %}
@@ -49,7 +61,10 @@
           <div class="d-flex justify-content-between align-items-center gap-1 mt-1" style="font-size: 0.74rem;">
             <span class="text-muted">{{ p.width }}×{{ p.height }}</span>
             {% if item.box_count > 0 %}
-              <span class="badge text-bg-success">{{ item.box_count }}</span>
+              <span class="badge {% if item.matched_count > 0 %}text-bg-success{% else %}text-bg-secondary{% endif %}"
+                    title="{{ item.matched_count }} zugeordnet ({{ item.confirmed_count }} bestätigt)">
+                {{ item.matched_count }}/{{ item.box_count }}
+              </span>
             {% else %}
               <span class="text-muted">—</span>
             {% endif %}

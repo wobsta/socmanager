@@ -228,7 +228,21 @@ def test_ephemeral_chorbereich_threshold_tuning_cleanup_and_inplace_nav(
     assert [f["left"] for f in faces_with_man] == [220, 680, 980, 1150]
     assert any(f["id"] == manual_id and f["det_score"] is None for f in faces_with_man)
     assert all(
-        set(f.keys()) == {"id", "left", "top", "width", "height", "det_score"}
+        set(f.keys())
+        == {
+            "id",
+            "left",
+            "top",
+            "width",
+            "height",
+            "det_score",
+            "member_id",
+            "member_name",
+            "confirmed_by_id",
+            "confirmed_by_name",
+            "match_score",
+            "discarded",
+        }
         for f in faces_with_man
     )
 
@@ -567,3 +581,331 @@ def test_reset_whoiswho_and_whoiswho_schema_constraints(
     pref = db_session.get(MemberWhoiswho, clara.id)
     assert pref is not None and pref.avatar_source == "auto" and pref.avatar_jpeg is None
     assert len(db_session.scalars(select(PhotoLabel)).all()) == 1
+
+
+def test_spatial_temporal_matcher_project_pool_exclusions_avatars_and_admin_editor(
+    make_app, db_session: Session, soc_world: dict, tmp_path: Path
+) -> None:
+    import datetime
+    import io
+    from socmanager.helpers.whoiswho import match_tag_photos
+    from socmanager.models import MemberWhoiswho, PhotoFaceExclusion, RecordingFile
+
+    photo_root = tmp_path / "photos"
+    spool = tmp_path / "spool"
+    old_dir = photo_root / "20101115_brahms"
+    new_dir = photo_root / "20261120_peri"
+    old_dir.mkdir(parents=True, exist_ok=True)
+    with Image.open(SAMPLE_BANNER) as im:
+        im.convert("RGB").crop((12, 8, 920, 420)).save(
+            old_dir / "01_chor_gesamt.jpg", "JPEG", quality=84
+        )
+    _prepare_distinct_photos_from_banner(new_dir)
+
+    inst = soc_world["instance"]
+    old_tag = Tag(
+        name="Brahmsrequiem",
+        description="Johannes Brahms: Ein deutsches Requiem (Herbst 2010)",
+        visible=True,
+        photopath=str(old_dir),
+        recording="brahmsrequiem",
+        instance_id=inst.id,
+        instance_order="a",
+    )
+    db_session.add(old_tag)
+    peri_tag: Tag = soc_world["tags"]["nachtliedperi"]
+    peri_tag.photopath = str(new_dir)
+    db_session.flush()
+
+    # First .flac timestamps establish concert dates 2010-11-14 vs 2026-11-20
+    db_session.add_all(
+        [
+            RecordingFile(
+                tag_id=old_tag.id,
+                filename="01_intro.flac",
+                timestamp=datetime.datetime(2010, 11, 14, 19, 30),
+                duration=120,
+                size=1024,
+                sha256="1" * 64,
+                checksum_ok=True,
+            ),
+            RecordingFile(
+                tag_id=peri_tag.id,
+                filename="01_peri.flac",
+                timestamp=datetime.datetime(2026, 11, 20, 19, 30),
+                duration=120,
+                size=1024,
+                sha256="2" * 64,
+                checksum_ok=True,
+            ),
+        ]
+    )
+    db_session.commit()
+
+    for t in (old_tag, peri_tag):
+        list(
+            scan_tag_photos(
+                db_session,
+                t,
+                thumb_root=spool / "thumb",
+                mid_root=spool / "mid",
+                tile_root=spool / "tiles",
+            )
+        )
+    db_session.commit()
+
+    p_old = db_session.scalar(
+        select(Photo).where(
+            Photo.tag_id == old_tag.id, Photo.name == "01_chor_gesamt.jpg"
+        )
+    )
+    p_wide = db_session.scalar(
+        select(Photo).where(
+            Photo.tag_id == peri_tag.id, Photo.name == "01_chor_gesamt.jpg"
+        )
+    )
+    p_zoom = db_session.scalar(
+        select(Photo).where(
+            Photo.tag_id == peri_tag.id, Photo.name == "02_chor_ausschnitt.jpg"
+        )
+    )
+    assert p_old is not None and p_wide is not None and p_zoom is not None
+
+    admin_m: Member = soc_world["admin"]       # Tenor, in nachtliedperi
+    clara: Member = soc_world["member"]        # Sopran, in nachtliedperi
+    verein_m: Member = soc_world["verein"]     # Alt, in nachtliedperi
+    outsider = Member(
+        gender="male",
+        firstname="Externer",
+        lastname="Gast",
+        instance_id=inst.id,
+        instance_order="z1",
+    )
+    too_young = Member(
+        gender="female",
+        firstname="Junge",
+        lastname="Sängerin",
+        birthday=datetime.date(2005, 6, 1),  # Only 5 years old in 2010 (< 12 floor!), 21 in 2026
+        instance_id=inst.id,
+        instance_order="z2",
+    )
+    db_session.add_all([outsider, too_young])
+    db_session.flush()
+    old_tag.members.extend([admin_m, clara, too_young])
+    if verein_m not in peri_tag.members:
+        peri_tag.members.append(verein_m)
+    peri_tag.members.append(too_young)
+    db_session.commit()
+
+    def vec_idx(i: int, blend: tuple[int, float] | None = None) -> bytes:
+        v = [0.0] * 16
+        v[i] = 1.0
+        if blend is not None:
+            v[blend[0]] = blend[1]
+        return pack_embedding(v)
+
+    # Confirmed reference embeddings:
+    # - admin_m -> axis 0, clara -> axis 1, verein_m -> axis 2 (borderline visual score),
+    # - outsider -> axis 3 (NOT in peri_tag.members -> must NEVER match on peri_tag!),
+    # - too_young -> axis 4 (confirmed in 2026, must NOT match in 2010 when aged 5!)
+    db_session.add_all(
+        [
+            PhotoFace(
+                photo_id=p_old.id,
+                left=100,
+                top=100,
+                width=50,
+                height=50,
+                embedding=vec_idx(0),
+                member_id=admin_m.id,
+                confirmed_by_id=admin_m.id,
+            ),
+            PhotoFace(
+                photo_id=p_old.id,
+                left=300,
+                top=100,
+                width=50,
+                height=50,
+                embedding=vec_idx(3),
+                member_id=outsider.id,
+                confirmed_by_id=admin_m.id,
+            ),
+            # Unassigned box on 2010 photo looking exactly like too_young (aged 5 in 2010 -> blocked!)
+            PhotoFace(
+                photo_id=p_old.id,
+                left=500,
+                top=100,
+                width=50,
+                height=50,
+                embedding=vec_idx(4),
+            ),
+        ]
+    )
+
+    # On p_wide (scale ~50px): clara confirmed at x=200, y=120; verein_m confirmed right next to clara at x=280, y=120 (+1.6 * scale right!);
+    # too_young confirmed at x=500, y=120 (aged 21 in 2026).
+    db_session.add_all(
+        [
+            PhotoFace(
+                photo_id=p_wide.id,
+                left=200,
+                top=120,
+                width=50,
+                height=50,
+                embedding=vec_idx(1),
+                member_id=clara.id,
+                confirmed_by_id=admin_m.id,
+            ),
+            PhotoFace(
+                photo_id=p_wide.id,
+                left=280,
+                top=120,
+                width=50,
+                height=50,
+                embedding=vec_idx(2),
+                member_id=verein_m.id,
+                confirmed_by_id=admin_m.id,
+            ),
+            PhotoFace(
+                photo_id=p_wide.id,
+                left=500,
+                top=120,
+                width=50,
+                height=50,
+                embedding=vec_idx(4),
+                member_id=too_young.id,
+                confirmed_by_id=admin_m.id,
+            ),
+            # Outsider lookalike on p_wide -> stays unmatched because outsider is not in peri_tag!
+            PhotoFace(
+                photo_id=p_wide.id,
+                left=700,
+                top=120,
+                width=50,
+                height=50,
+                embedding=vec_idx(3),
+            ),
+        ]
+    )
+
+    # On p_zoom (2x zoomed-in close-up, scale ~100px!):
+    # - clara at x=100, y=150 (100x100) -> unambiguous visual hit (anchor!)
+    # - right next to clara at x=260, y=150 (+1.6 * 100px!): verein_m in dim lighting (visual sim only ~0.41 < 0.45,
+    #   rescued above 0.45 specifically by the cross-photo stage-formation bonus!)
+    # - discarded box at x=600, y=150 looking like admin_m -> must remain discarded & unassigned!
+    f_zoom_clara = PhotoFace(
+        photo_id=p_zoom.id,
+        left=100,
+        top=150,
+        width=100,
+        height=100,
+        embedding=vec_idx(1),
+    )
+    f_zoom_verein = PhotoFace(
+        photo_id=p_zoom.id,
+        left=260,
+        top=150,
+        width=100,
+        height=100,
+        embedding=vec_idx(2, blend=(8, 2.2)),  # cosine ~0.414 < 0.45 without spatial stage prior!
+    )
+    f_zoom_discarded = PhotoFace(
+        photo_id=p_zoom.id,
+        left=600,
+        top=150,
+        width=100,
+        height=100,
+        embedding=vec_idx(0),
+        discarded=True,
+    )
+    db_session.add_all([f_zoom_clara, f_zoom_verein, f_zoom_discarded])
+    db_session.commit()
+
+    # 1. Birthday filter blocks 5-year-old match in 2010
+    stats_old = match_tag_photos(db_session, old_tag)
+    assert stats_old["auto_matched"] == 0
+
+    # 2. Spatial-temporal matcher on peri_tag matches clara AND boosts neighbor verein_m on 2x zoomed photo,
+    #    while leaving outsider-lookalike and discarded box unassigned!
+    app = make_app(
+        ADMIN_ONLY_LOGIN=False,
+        PHOTO_PATH=photo_root,
+        THUMB_PATH=spool / "thumb",
+        MID_PATH=spool / "mid",
+        TILE_PATH=spool / "tiles",
+    )
+    with app.app_context():
+        stats_peri = match_tag_photos(db_session, peri_tag)
+        db_session.commit()
+
+    assert stats_peri["auto_matched"] == 2
+    db_session.refresh(f_zoom_clara)
+    db_session.refresh(f_zoom_verein)
+    db_session.refresh(f_zoom_discarded)
+    assert f_zoom_clara.member_id == clara.id
+    assert f_zoom_verein.member_id == verein_m.id
+    assert f_zoom_discarded.member_id is None and f_zoom_discarded.discarded is True
+
+    # Outsider box on p_wide stayed unmatched
+    outsider_face = db_session.scalar(
+        select(PhotoFace).where(PhotoFace.photo_id == p_wide.id, PhotoFace.left == 700)
+    )
+    assert outsider_face is not None and outsider_face.member_id is None
+
+    # Pre-computed 256x256 JPEG avatar was generated for clara!
+    clara_pref = db_session.get(MemberWhoiswho, clara.id)
+    assert clara_pref is not None and clara_pref.avatar_jpeg is not None
+    with Image.open(io.BytesIO(clara_pref.avatar_jpeg)) as av_im:
+        assert av_im.size == (256, 256)
+
+    # 3. Exclusion ("Das bin ich nicht") prevents re-matching verein_m onto f_zoom_verein
+    db_session.add(
+        PhotoFaceExclusion(face_id=f_zoom_verein.id, member_id=verein_m.id)
+    )
+    db_session.commit()
+    with app.app_context():
+        match_tag_photos(db_session, peri_tag)
+        db_session.commit()
+    db_session.refresh(f_zoom_verein)
+    assert f_zoom_verein.member_id is None
+
+    # 4. Admin single-face assignment endpoints enforce project pool & per-photo uniqueness
+    client = app.test_client()
+    set_auth_cookie(app, client, admin_m)
+
+    # Reject non-project member
+    r_bad_outsider = client.post(
+        f"/member/admin/photos/nachtliedperi/face/{outsider_face.id}/update.json",
+        json={"action": "assign", "member_id": outsider.id},
+    )
+    assert r_bad_outsider.status_code == 400
+
+    # Reject duplicate member already assigned on p_wide
+    r_bad_dup = client.post(
+        f"/member/admin/photos/nachtliedperi/face/{outsider_face.id}/update.json",
+        json={"action": "assign", "member_id": clara.id},
+    )
+    assert r_bad_dup.status_code == 400
+
+    # Assign admin_m (valid participant not yet on p_wide) -> freezes confirmed_by_id = admin_m.id
+    r_ok_assign = client.post(
+        f"/member/admin/photos/nachtliedperi/face/{outsider_face.id}/update.json",
+        json={"action": "assign", "member_id": admin_m.id},
+    )
+    assert r_ok_assign.status_code == 200
+    assigned_entry = next(
+        f for f in r_ok_assign.get_json()["faces"] if f["id"] == outsider_face.id
+    )
+    assert assigned_entry["member_id"] == admin_m.id
+    assert assigned_entry["confirmed_by_id"] == admin_m.id
+
+    # Discard clears member_id and sets discarded=True
+    r_disc = client.post(
+        f"/member/admin/photos/nachtliedperi/face/{outsider_face.id}/update.json",
+        json={"action": "discard"},
+    )
+    assert r_disc.status_code == 200
+    disc_entry = next(
+        f for f in r_disc.get_json()["faces"] if f["id"] == outsider_face.id
+    )
+    assert disc_entry["discarded"] is True and disc_entry["member_id"] is None

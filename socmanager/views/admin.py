@@ -23,7 +23,7 @@ from flask import (
 from sqlalchemy import case, delete, desc, func, or_, select
 from sqlalchemy.orm import Session, defer, selectinload
 
-from ..auth import admin_required
+from ..auth import admin_required, get_current_member
 from ..db import get_db, get_engine
 from ..forms import (
     AdminPhotoScanForm,
@@ -63,6 +63,10 @@ from ..helpers.sepa import (
     SepaDirectDebitTx,
     build_pain008_xml,
     default_collection_date,
+)
+from ..helpers.whoiswho import (
+    match_instance_photos,
+    refresh_avatars_for_members,
 )
 from ..models import (
     Coupon,
@@ -1435,6 +1439,15 @@ def _get_admin_tag_by_name_or_404(session: Session, tag_name: str) -> Tag:
     return tag
 
 
+def _admin_photo_faces_load_option():
+    return selectinload(Photo.faces).options(
+        defer(PhotoFace.embedding),
+        defer(PhotoFace.landmarks),
+        selectinload(PhotoFace.member),
+        selectinload(PhotoFace.confirmed_by),
+    )
+
+
 def _serialize_admin_faces(photo: Photo) -> list[dict]:
     ordered = sorted(photo.faces, key=lambda f: (f.left, f.top, f.id))
     return [
@@ -1447,6 +1460,24 @@ def _serialize_admin_faces(photo: Photo) -> list[dict]:
             "det_score": (
                 round(float(f.det_score), 3) if f.det_score is not None else None
             ),
+            "member_id": f.member_id,
+            "member_name": (
+                f"{f.member.firstname} {f.member.lastname}"
+                if f.member is not None
+                else None
+            ),
+            "confirmed_by_id": f.confirmed_by_id,
+            "confirmed_by_name": (
+                f"{f.confirmed_by.firstname} {f.confirmed_by.lastname}"
+                if f.confirmed_by is not None
+                else None
+            ),
+            "match_score": (
+                round(float(f.match_score), 3)
+                if f.match_score is not None
+                else None
+            ),
+            "discarded": bool(f.discarded),
         }
         for f in ordered
     ]
@@ -1478,12 +1509,39 @@ def photos_admin() -> str:
 
     face_stats = (
         {
-            row.tag_id: (int(row.photo_cnt or 0), int(row.box_cnt or 0))
+            row.tag_id: (
+                int(row.photo_cnt or 0),
+                int(row.box_cnt or 0),
+                int(row.matched_cnt or 0),
+                int(row.confirmed_cnt or 0),
+            )
             for row in session.execute(
                 select(
                     Photo.tag_id,
                     func.count(func.distinct(PhotoFace.photo_id)).label("photo_cnt"),
-                    func.count(PhotoFace.id).label("box_cnt"),
+                    func.sum(
+                        case((PhotoFace.discarded.is_(False), 1), else_=0)
+                    ).label("box_cnt"),
+                    func.sum(
+                        case(
+                            (
+                                (PhotoFace.discarded.is_(False))
+                                & (PhotoFace.member_id.is_not(None)),
+                                1,
+                            ),
+                            else_=0,
+                        )
+                    ).label("matched_cnt"),
+                    func.sum(
+                        case(
+                            (
+                                (PhotoFace.discarded.is_(False))
+                                & (PhotoFace.confirmed_by_id.is_not(None)),
+                                1,
+                            ),
+                            else_=0,
+                        )
+                    ).label("confirmed_cnt"),
                 )
                 .join(PhotoFace, PhotoFace.photo_id == Photo.id)
                 .where(Photo.tag_id.in_(tag_ids))
@@ -1498,13 +1556,17 @@ def photos_admin() -> str:
     total_photos = 0
     total_face_photos = 0
     total_boxes = 0
+    total_matched = 0
+    total_confirmed = 0
     for t in tags:
         p_cnt = int(photo_counts.get(t.id, 0))
-        fp_cnt, b_cnt = face_stats.get(t.id, (0, 0))
+        fp_cnt, b_cnt, m_cnt, c_cnt = face_stats.get(t.id, (0, 0, 0, 0))
         title, season = _split_admin_tag_description(t)
         total_photos += p_cnt
         total_face_photos += fp_cnt
         total_boxes += b_cnt
+        total_matched += m_cnt
+        total_confirmed += c_cnt
         rows.append(
             {
                 "tag": t,
@@ -1513,6 +1575,8 @@ def photos_admin() -> str:
                 "photo_count": p_cnt,
                 "face_photo_count": fp_cnt,
                 "box_count": b_cnt,
+                "matched_count": m_cnt,
+                "confirmed_count": c_cnt,
             }
         )
 
@@ -1522,9 +1586,60 @@ def photos_admin() -> str:
         total_photos=total_photos,
         total_face_photos=total_face_photos,
         total_boxes=total_boxes,
+        total_matched=total_matched,
+        total_confirmed=total_confirmed,
         engine_ok=engine_ok,
         engine_msg=engine_msg,
     )
+
+
+@bp.route("/photos/match.html", methods=["POST"])
+@admin_required
+def photos_match_post() -> Response:
+    session = get_db()
+    inst = _get_admin_instance_or_404(session)
+    tag_name = (request.form.get("tag_name") or "").strip() or None
+    if tag_name is not None:
+        _get_admin_tag_by_name_or_404(session, tag_name)
+    stats = match_instance_photos(session, inst.id, tag_name=tag_name)
+    session.commit()
+    flash(
+        f"Automatische Zuordnung abgeschlossen ({stats['photos']} Foto(s)): "
+        f"{stats['auto_matched']} automatisch zugeordnet, "
+        f"{stats['confirmed_kept']} bestätigte beibehalten.",
+        "success",
+    )
+    if tag_name:
+        return redirect(url_for("admin.photos_whoiswho_album", tag_name=tag_name))
+    return redirect(url_for("admin.photos_admin"))
+
+
+@bp.route("/photos/match.json", methods=["POST"])
+@admin_required
+def photos_match_json():
+    payload = request.get_json(silent=True) or {}
+    tag_name = str(payload.get("tag_name") or "").strip() or None
+    photo_name = str(payload.get("photo_name") or "").strip() or None
+
+    session = get_db()
+    inst = _get_admin_instance_or_404(session)
+    tag: Tag | None = None
+    if tag_name:
+        tag = _get_admin_tag_by_name_or_404(session, tag_name)
+
+    stats = match_instance_photos(session, inst.id, tag_name=tag_name)
+    session.commit()
+
+    resp: dict = {"ok": True, "stats": stats}
+    if tag is not None and photo_name:
+        photo = session.scalar(
+            select(Photo)
+            .options(_admin_photo_faces_load_option())
+            .where(Photo.tag_id == tag.id, Photo.name == photo_name)
+        )
+        if photo is not None:
+            resp["faces"] = _serialize_admin_faces(photo)
+    return jsonify(resp)
 
 
 @bp.route("/photos/<tag_name>/")
@@ -1555,16 +1670,26 @@ def photos_whoiswho_album(tag_name: str):
 
         photo = session.scalar(
             select(Photo)
-            .options(
-                selectinload(Photo.faces).options(
-                    defer(PhotoFace.embedding),
-                    defer(PhotoFace.landmarks),
-                ),
-            )
+            .options(_admin_photo_faces_load_option())
             .where(Photo.tag_id == tag.id, Photo.name == photo_param)
         )
         if photo is None:
             abort(404)
+
+        participants = [
+            {
+                "id": m.id,
+                "name": f"{m.firstname} {m.lastname}",
+                "voice": m.voice_name or "",
+            }
+            for m in session.scalars(
+                select(Member)
+                .join(member_tag_table, member_tag_table.c.member_id == Member.id)
+                .options(selectinload(Member.tags))
+                .where(member_tag_table.c.tag_id == tag.id)
+                .order_by(Member.lastname, Member.firstname, Member.id)
+            ).all()
+        ]
 
         prev_name = photo_names[target_idx - 1] if target_idx > 0 else None
         next_name = (
@@ -1641,6 +1766,7 @@ def photos_whoiswho_album(tag_name: str):
             ),
             "defaultThreshold": default_thresh,
             "engineOk": engine_ok,
+            "participants": participants,
             "faces": _serialize_admin_faces(photo),
             "urls": {
                 "detectPhoto": url_for(
@@ -1655,6 +1781,12 @@ def photos_whoiswho_album(tag_name: str):
                 "clearFaces": url_for(
                     "admin.photo_clear_faces_json", tag_name=tag.name
                 ),
+                "matchPhotos": url_for("admin.photos_match_json"),
+                "updateFaceTemplate": url_for(
+                    "admin.photo_update_face_json",
+                    tag_name=tag.name,
+                    face_id=999999,
+                ).replace("999999", "{id}"),
                 "deleteFaceTemplate": url_for(
                     "admin.photo_delete_face_json",
                     tag_name=tag.name,
@@ -1690,26 +1822,62 @@ def photos_whoiswho_album(tag_name: str):
         abort(404)
 
     photo_ids = [p.id for p in photos]
-    boxes_by_photo = dict(
-        session.execute(
-            select(PhotoFace.photo_id, func.count(PhotoFace.id))
+    stats_by_photo = {
+        row.photo_id: (
+            int(row.box_cnt or 0),
+            int(row.matched_cnt or 0),
+            int(row.confirmed_cnt or 0),
+        )
+        for row in session.execute(
+            select(
+                PhotoFace.photo_id,
+                func.sum(
+                    case((PhotoFace.discarded.is_(False), 1), else_=0)
+                ).label("box_cnt"),
+                func.sum(
+                    case(
+                        (
+                            (PhotoFace.discarded.is_(False))
+                            & (PhotoFace.member_id.is_not(None)),
+                            1,
+                        ),
+                        else_=0,
+                    )
+                ).label("matched_cnt"),
+                func.sum(
+                    case(
+                        (
+                            (PhotoFace.discarded.is_(False))
+                            & (PhotoFace.confirmed_by_id.is_not(None)),
+                            1,
+                        ),
+                        else_=0,
+                    )
+                ).label("confirmed_cnt"),
+            )
             .where(PhotoFace.photo_id.in_(photo_ids))
             .group_by(PhotoFace.photo_id)
         ).all()
-    )
+    }
 
     items = []
     face_photo_count = 0
     total_box_count = 0
+    total_matched_count = 0
+    total_confirmed_count = 0
     for p in photos:
-        b_cnt = int(boxes_by_photo.get(p.id, 0))
+        b_cnt, m_cnt, c_cnt = stats_by_photo.get(p.id, (0, 0, 0))
         if b_cnt > 0:
             face_photo_count += 1
         total_box_count += b_cnt
+        total_matched_count += m_cnt
+        total_confirmed_count += c_cnt
         items.append(
             {
                 "photo": p,
                 "box_count": b_cnt,
+                "matched_count": m_cnt,
+                "confirmed_count": c_cnt,
             }
         )
 
@@ -1721,6 +1889,8 @@ def photos_whoiswho_album(tag_name: str):
         items=items,
         face_photo_count=face_photo_count,
         total_box_count=total_box_count,
+        total_matched_count=total_matched_count,
+        total_confirmed_count=total_confirmed_count,
         engine_ok=engine_ok,
         engine_msg=engine_msg,
     )
@@ -1775,6 +1945,7 @@ def photo_detect_single_json(tag_name: str):
         if (max(xs) - min(xs)) < 6 or (max(ys) - min(ys)) < 6:
             abort(400)
 
+    prev_mids = {f.member_id for f in photo.faces if f.member_id is not None}
     poly_tuples = [(pt[0], pt[1]) for pt in polygon_pts]
     stats = scan_photo_faces(
         session,
@@ -1783,6 +1954,8 @@ def photo_detect_single_json(tag_name: str):
         polygon=poly_tuples,
         det_thresh=det_thresh,
     )
+    if prev_mids:
+        refresh_avatars_for_members(session, prev_mids)
     session.commit()
     if not stats.get("saved", False):
         draft_faces = stats.pop("draft_faces", [])
@@ -1826,12 +1999,15 @@ def photo_save_faces_json(tag_name: str):
     if photo is None:
         abort(404)
 
+    prev_mids = {f.member_id for f in photo.faces if f.member_id is not None}
     engine = _resolve_face_engine()
     try:
         save_resolved_draft_faces(session, photo, raw_faces, engine)
     except (KeyError, TypeError, ValueError) as exc:
         return jsonify({"ok": False, "error": str(exc)}), 400
 
+    if prev_mids:
+        refresh_avatars_for_members(session, prev_mids)
     session.commit()
     return jsonify(
         {
@@ -1854,10 +2030,7 @@ def photo_create_face_json(tag_name: str):
         select(Photo)
         .options(
             selectinload(Photo.tag),
-            selectinload(Photo.faces).options(
-                defer(PhotoFace.embedding),
-                defer(PhotoFace.landmarks),
-            ),
+            _admin_photo_faces_load_option(),
         )
         .where(Photo.tag_id == tag.id, Photo.name == photo_name)
     )
@@ -1949,7 +2122,18 @@ def photo_clear_faces_json(tag_name: str):
     if photo is None:
         abort(404)
 
+    prev_mids = set(
+        session.scalars(
+            select(PhotoFace.member_id).where(
+                PhotoFace.photo_id == photo.id,
+                PhotoFace.member_id.is_not(None),
+            )
+        ).all()
+    )
     session.execute(delete(PhotoFace).where(PhotoFace.photo_id == photo.id))
+    session.flush()
+    if prev_mids:
+        refresh_avatars_for_members(session, prev_mids)
     session.commit()
     return jsonify(
         {
@@ -1957,6 +2141,103 @@ def photo_clear_faces_json(tag_name: str):
             "faces": [],
         }
     )
+
+
+@bp.route("/photos/<tag_name>/face/<int:face_id>/update.json", methods=["POST"])
+@admin_required
+def photo_update_face_json(tag_name: str, face_id: int):
+    payload = request.get_json(silent=True) or {}
+    action = str(payload.get("action") or "").strip()
+    if action not in ("assign", "unassign", "discard", "undiscard"):
+        abort(400)
+
+    admin_member = get_current_member()
+    assert admin_member is not None
+
+    session = get_db()
+    tag = _get_admin_tag_by_name_or_404(session, tag_name)
+    face = session.scalar(
+        select(PhotoFace)
+        .join(Photo, PhotoFace.photo_id == Photo.id)
+        .where(PhotoFace.id == face_id, Photo.tag_id == tag.id)
+    )
+    if face is None:
+        abort(404)
+
+    touched_mids: set[int] = set()
+    if face.member_id is not None:
+        touched_mids.add(face.member_id)
+
+    if action == "assign":
+        try:
+            target_mid = int(payload["member_id"])
+        except (KeyError, TypeError, ValueError):
+            abort(400)
+
+        in_tag = session.scalar(
+            select(member_tag_table.c.member_id).where(
+                member_tag_table.c.tag_id == tag.id,
+                member_tag_table.c.member_id == target_mid,
+            )
+        )
+        if in_tag is None:
+            return (
+                jsonify(
+                    {
+                        "ok": False,
+                        "error": "Nur Teilnehmerinnen und Teilnehmer dieses Projekts dürfen zugeordnet werden.",
+                    }
+                ),
+                400,
+            )
+
+        dup = session.scalar(
+            select(PhotoFace.id).where(
+                PhotoFace.photo_id == face.photo_id,
+                PhotoFace.member_id == target_mid,
+                PhotoFace.id != face.id,
+            )
+        )
+        if dup is not None:
+            return (
+                jsonify(
+                    {
+                        "ok": False,
+                        "error": "Diese Person ist auf diesem Foto bereits einem anderen Bereich zugeordnet.",
+                    }
+                ),
+                400,
+            )
+
+        face.discarded = False
+        face.member_id = target_mid
+        face.confirmed_by_id = admin_member.id
+        face.match_score = 1.0
+        touched_mids.add(target_mid)
+    elif action == "unassign":
+        face.member_id = None
+        face.confirmed_by_id = None
+        face.match_score = None
+    elif action == "discard":
+        face.discarded = True
+        face.member_id = None
+        face.confirmed_by_id = None
+        face.match_score = None
+    elif action == "undiscard":
+        face.discarded = False
+
+    session.flush()
+    if touched_mids:
+        refresh_avatars_for_members(session, touched_mids)
+    session.commit()
+
+    photo = session.scalar(
+        select(Photo)
+        .options(_admin_photo_faces_load_option())
+        .where(Photo.id == face.photo_id)
+    )
+    assert photo is not None
+    return jsonify({"ok": True, "faces": _serialize_admin_faces(photo)})
 
 
 @bp.route("/photos/<tag_name>/face/<int:face_id>/delete.json", methods=["POST"])
@@ -1973,17 +2254,16 @@ def photo_delete_face_json(tag_name: str, face_id: int):
         abort(404)
 
     photo_id = face.photo_id
+    old_mid = face.member_id
     session.delete(face)
+    session.flush()
+    if old_mid is not None:
+        refresh_avatars_for_members(session, [old_mid])
     session.commit()
 
     photo = session.scalar(
         select(Photo)
-        .options(
-            selectinload(Photo.faces).options(
-                defer(PhotoFace.embedding),
-                defer(PhotoFace.landmarks),
-            )
-        )
+        .options(_admin_photo_faces_load_option())
         .where(Photo.id == photo_id)
     )
     assert photo is not None

@@ -54,12 +54,14 @@ def create_app(test_config: dict | None = None) -> Flask:
     from .helpers import faces as faces_helper
     from .helpers import photos as photos_helper
     from .helpers import recordings as recordings_helper
+    from .helpers import whoiswho as whoiswho_helper
 
     db.init_app(app)
     seed.init_app(app)
     faces_helper.init_app(app)
     photos_helper.init_app(app)
     recordings_helper.init_app(app)
+    whoiswho_helper.init_app(app)
 
     def contact_email(address: str | None = None) -> Markup:
         raw = address or app.config["FROM_EMAIL"]
