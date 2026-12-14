@@ -188,6 +188,20 @@ class Member(Base):
         back_populates="member",
         order_by="Recording.created",
     )
+    whoiswho: Mapped[MemberWhoiswho | None] = relationship(
+        "MemberWhoiswho",
+        back_populates="member",
+        uselist=False,
+        cascade="all, delete-orphan",
+    )
+
+    @property
+    def voice_name(self) -> str | None:
+        names = self.tag_names
+        for v in ("Sopran", "Alt", "Tenor", "Bass"):
+            if v in names:
+                return v
+        return None
 
     @property
     def tag_names(self) -> set[str]:
@@ -443,6 +457,12 @@ class Photo(Base):
         order_by="PhotoFace.left, PhotoFace.top, PhotoFace.id",
         cascade="all, delete-orphan",
     )
+    edit_lock: Mapped[PhotoEditLock | None] = relationship(
+        "PhotoEditLock",
+        back_populates="photo",
+        uselist=False,
+        cascade="all, delete-orphan",
+    )
 
 
 class PhotoLabel(Base):
@@ -463,7 +483,17 @@ class PhotoLabel(Base):
 
 class PhotoFace(Base):
     __tablename__ = "photo_face"
-    __table_args__ = (Index("ix_photo_face_photo_id", "photo_id"),)
+    __table_args__ = (
+        Index("ix_photo_face_photo_id", "photo_id"),
+        Index("ix_photo_face_member_id", "member_id"),
+        UniqueConstraint(
+            "photo_id", "member_id", name="uq_photo_face_photo_member"
+        ),
+        CheckConstraint(
+            "not discarded or (member_id is null and confirmed_by_id is null)",
+            name="ck_photo_face_discarded_unassigned",
+        ),
+    )
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True)
     photo_id: Mapped[int] = mapped_column(
@@ -476,11 +506,102 @@ class PhotoFace(Base):
     det_score: Mapped[float | None] = mapped_column(Float)
     landmarks: Mapped[str | None] = mapped_column(Unicode)
     embedding: Mapped[bytes | None] = mapped_column(LargeBinary)
+    member_id: Mapped[int | None] = mapped_column(
+        Integer,
+        ForeignKey("member.id", ondelete="SET NULL", name="fk_photo_face_member_id"),
+    )
+    confirmed_by_id: Mapped[int | None] = mapped_column(
+        Integer,
+        ForeignKey(
+            "member.id", ondelete="SET NULL", name="fk_photo_face_confirmed_by_id"
+        ),
+    )
+    match_score: Mapped[float | None] = mapped_column(Float)
+    discarded: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
     created_at: Mapped[datetime.datetime] = mapped_column(
         DateTime, default=datetime.datetime.now, nullable=False
     )
 
     photo: Mapped[Photo] = relationship("Photo", back_populates="faces")
+    member: Mapped[Member | None] = relationship(
+        "Member", foreign_keys=[member_id]
+    )
+    confirmed_by: Mapped[Member | None] = relationship(
+        "Member", foreign_keys=[confirmed_by_id]
+    )
+    exclusions: Mapped[list[PhotoFaceExclusion]] = relationship(
+        "PhotoFaceExclusion",
+        back_populates="face",
+        cascade="all, delete-orphan",
+    )
+
+
+class PhotoFaceExclusion(Base):
+    __tablename__ = "photo_face_exclusion"
+
+    face_id: Mapped[int] = mapped_column(
+        Integer, ForeignKey("photo_face.id", ondelete="CASCADE"), primary_key=True
+    )
+    member_id: Mapped[int] = mapped_column(
+        Integer, ForeignKey("member.id", ondelete="CASCADE"), primary_key=True
+    )
+    created_at: Mapped[datetime.datetime] = mapped_column(
+        DateTime, default=datetime.datetime.now, nullable=False
+    )
+
+    face: Mapped[PhotoFace] = relationship("PhotoFace", back_populates="exclusions")
+    member: Mapped[Member] = relationship("Member")
+
+
+class MemberWhoiswho(Base):
+    __tablename__ = "member_whoiswho"
+    __table_args__ = (
+        CheckConstraint(
+            "avatar_source in ('auto', 'face', 'upload')",
+            name="ck_member_whoiswho_avatar_source",
+        ),
+    )
+
+    member_id: Mapped[int] = mapped_column(
+        Integer, ForeignKey("member.id", ondelete="CASCADE"), primary_key=True
+    )
+    enabled: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
+    avatar_source: Mapped[str] = mapped_column(
+        String(16), nullable=False, default="auto"
+    )
+    avatar_face_id: Mapped[int | None] = mapped_column(
+        Integer,
+        ForeignKey(
+            "photo_face.id",
+            ondelete="SET NULL",
+            name="fk_member_whoiswho_avatar_face_id",
+        ),
+    )
+    avatar_jpeg: Mapped[bytes | None] = mapped_column(LargeBinary)
+    avatar_sha256: Mapped[str | None] = mapped_column(String(64))
+    updated_at: Mapped[datetime.datetime] = mapped_column(
+        DateTime, default=datetime.datetime.now, nullable=False
+    )
+
+    member: Mapped[Member] = relationship("Member", back_populates="whoiswho")
+    avatar_face: Mapped[PhotoFace | None] = relationship(
+        "PhotoFace", foreign_keys=[avatar_face_id]
+    )
+
+
+class PhotoEditLock(Base):
+    __tablename__ = "photo_edit_lock"
+
+    photo_id: Mapped[int] = mapped_column(
+        Integer, ForeignKey("photo.id", ondelete="CASCADE"), primary_key=True
+    )
+    member_id: Mapped[int] = mapped_column(
+        Integer, ForeignKey("member.id", ondelete="CASCADE"), nullable=False
+    )
+    expires_at: Mapped[datetime.datetime] = mapped_column(DateTime, nullable=False)
+
+    photo: Mapped[Photo] = relationship("Photo", back_populates="edit_lock")
+    member: Mapped[Member] = relationship("Member")
 
 
 class Subscription(Base):

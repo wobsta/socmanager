@@ -429,12 +429,21 @@ def test_real_onnx_scrfd_arcface_engine_when_models_present():
         assert cosine_similarity(e0, e1) < 0.55
 
 
-def test_reset_whoiswho_and_pure_single_table_schema(
+def test_reset_whoiswho_and_whoiswho_schema_constraints(
     db_session: Session, soc_world: dict
 ) -> None:
-    # Verify strict YAGNI schema: ONLY photo_face exists (no photo_region, no member_photo_pref, no premature columns)
+    import datetime
+    import pytest
+    from sqlalchemy.exc import IntegrityError
+    from socmanager.models import MemberWhoiswho, PhotoEditLock, PhotoFaceExclusion
+
     db_tables = set(inspect(db_session.bind).get_table_names())
-    assert "photo_face" in db_tables
+    assert {
+        "photo_face",
+        "photo_face_exclusion",
+        "member_whoiswho",
+        "photo_edit_lock",
+    }.issubset(db_tables)
     assert "photo_region" not in db_tables
     assert "member_photo_pref" not in db_tables
 
@@ -449,10 +458,15 @@ def test_reset_whoiswho_and_pure_single_table_schema(
         "det_score",
         "landmarks",
         "embedding",
+        "member_id",
+        "confirmed_by_id",
+        "match_score",
+        "discarded",
         "created_at",
     }
 
     peri_tag: Tag = soc_world["tags"]["nachtliedperi"]
+    clara: Member = soc_world["member"]
     photo = Photo(
         name="reset_check.jpg",
         hash="a" * 32,
@@ -480,14 +494,67 @@ def test_reset_whoiswho_and_pure_single_table_schema(
             text="Clara Sängerin",
         )
     )
+    f1 = PhotoFace(
+        photo_id=photo.id,
+        left=100,
+        top=200,
+        width=50,
+        height=60,
+        det_score=0.91,
+        member_id=clara.id,
+        confirmed_by_id=clara.id,
+    )
+    db_session.add(f1)
+    db_session.flush()
+
+    # Enforce at-most-once-per-photo uniqueness on (photo_id, member_id)
+    with db_session.begin_nested():
+        db_session.add(
+            PhotoFace(
+                photo_id=photo.id,
+                left=300,
+                top=200,
+                width=50,
+                height=60,
+                det_score=0.85,
+                member_id=clara.id,
+            )
+        )
+        with pytest.raises(IntegrityError):
+            db_session.flush()
+
+    # Enforce discarded faces cannot hold member_id
+    with db_session.begin_nested():
+        db_session.add(
+            PhotoFace(
+                photo_id=photo.id,
+                left=400,
+                top=200,
+                width=50,
+                height=60,
+                discarded=True,
+                member_id=clara.id,
+            )
+        )
+        with pytest.raises(IntegrityError):
+            db_session.flush()
+
+    db_session.add(PhotoFaceExclusion(face_id=f1.id, member_id=soc_world["admin"].id))
     db_session.add(
-        PhotoFace(
+        PhotoEditLock(
             photo_id=photo.id,
-            left=100,
-            top=200,
-            width=50,
-            height=60,
-            det_score=0.91,
+            member_id=clara.id,
+            expires_at=datetime.datetime.now() + datetime.timedelta(minutes=5),
+        )
+    )
+    db_session.add(
+        MemberWhoiswho(
+            member_id=clara.id,
+            enabled=True,
+            avatar_source="face",
+            avatar_face_id=f1.id,
+            avatar_jpeg=b"fakejpeg",
+            avatar_sha256="b" * 64,
         )
     )
     db_session.flush()
@@ -495,4 +562,8 @@ def test_reset_whoiswho_and_pure_single_table_schema(
     res = reset_whoiswho_data(db_session, soc_world["instance"].id)
     assert res == {"deleted_faces": 1}
     assert db_session.scalars(select(PhotoFace)).all() == []
+    assert db_session.scalars(select(PhotoFaceExclusion)).all() == []
+    assert db_session.scalars(select(PhotoEditLock)).all() == []
+    pref = db_session.get(MemberWhoiswho, clara.id)
+    assert pref is not None and pref.avatar_source == "auto" and pref.avatar_jpeg is None
     assert len(db_session.scalars(select(PhotoLabel)).all()) == 1

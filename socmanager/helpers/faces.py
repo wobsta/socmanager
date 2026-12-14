@@ -18,7 +18,15 @@ from sqlalchemy import delete, select
 from sqlalchemy.orm import Session
 
 from ..db import get_engine
-from ..models import Instance, Photo, PhotoFace, Tag
+from ..models import (
+    Instance,
+    Member,
+    MemberWhoiswho,
+    Photo,
+    PhotoEditLock,
+    PhotoFace,
+    Tag,
+)
 from .photos import MAX_PHOTO_PIXELS
 
 DEFAULT_DET_THRESHOLD = 0.35
@@ -962,11 +970,25 @@ def get_default_face_engine() -> OnnxScrfdArcFaceEngine:
 
 
 def reset_whoiswho_data(session: Session, instance_id: int) -> dict[str, int]:
-    """Delete all PhotoFace rows for an instance (leaving legacy photo_label untouched)."""
+    """Delete PhotoFace & PhotoEditLock rows and clear face-derived avatars (keeps custom uploads & legacy photo_label)."""
     photo_ids_subq = (
         select(Photo.id)
         .join(Tag, Photo.tag_id == Tag.id)
         .where(Tag.instance_id == instance_id)
+    )
+    member_ids_subq = select(Member.id).where(Member.instance_id == instance_id)
+
+    for pref in session.scalars(
+        select(MemberWhoiswho).where(MemberWhoiswho.member_id.in_(member_ids_subq))
+    ).all():
+        pref.avatar_face_id = None
+        if pref.avatar_source != "upload":
+            pref.avatar_source = "auto"
+            pref.avatar_jpeg = None
+            pref.avatar_sha256 = None
+
+    session.execute(
+        delete(PhotoEditLock).where(PhotoEditLock.photo_id.in_(photo_ids_subq))
     )
     del_faces = session.execute(
         delete(PhotoFace).where(PhotoFace.photo_id.in_(photo_ids_subq))
