@@ -192,11 +192,10 @@ def test_ephemeral_chorbereich_threshold_tuning_cleanup_and_inplace_nav(
     faces_strict = r_det_strict.get_json()["faces"]
     assert len(faces_strict) == 2
     assert [f["left"] for f in faces_strict] == [220, 680]
-    calls_after_first = engine.embedding_calls
-    assert calls_after_first == 2
+    assert engine.embedding_calls == 0
 
     # 2. Lower threshold to 0.25 -> wipes old set and creates a fresh 3-box set including x=980 (score 0.31)
-    #    while reusing the 2 already-computed embeddings in memory (only 1 new embedding call)!
+    #    still with zero synchronous ArcFace embedding calls during interactive box layout!
     r_det_sens = client.post(
         "/member/admin/photos/nachtliedperi/detect-photo.json",
         json={
@@ -209,7 +208,7 @@ def test_ephemeral_chorbereich_threshold_tuning_cleanup_and_inplace_nav(
     faces_sens = r_det_sens.get_json()["faces"]
     assert len(faces_sens) == 3
     assert [f["left"] for f in faces_sens] == [220, 680, 980]
-    assert engine.embedding_calls == calls_after_first + 1
+    assert engine.embedding_calls == 0
 
     # 3. Draw a manual box (+ Manuell ziehen -> det_score is None)
     r_manual = client.post(
@@ -370,6 +369,43 @@ def test_ephemeral_chorbereich_threshold_tuning_cleanup_and_inplace_nav(
     assert r_save_ok.status_code == 200
     assert r_save_ok.get_json()["saved"] is True
     assert [f["left"] for f in r_save_ok.get_json()["faces"]] == [220, 680, 980]
+    # Saving resolved boxes is instantaneous and still performed zero ArcFace calls:
+    assert engine.embedding_calls == 0
+
+    # Triggering matching lazily extracts the 3 missing embeddings from 1:1 tiles once!
+    r_match_lazy = client.post(
+        "/member/admin/photos/match.json",
+        json={"tag_name": "nachtliedperi", "photo_name": "01_chor_gesamt.jpg"},
+    )
+    assert r_match_lazy.status_code == 200
+    assert r_match_lazy.get_json()["stats"]["embedded"] == 3
+    assert engine.embedding_calls == 3
+
+    # Subsequent matching finds all embeddings already populated (0 new calls)
+    r_match_again = client.post(
+        "/member/admin/photos/match.json",
+        json={"tag_name": "nachtliedperi", "photo_name": "01_chor_gesamt.jpg"},
+    )
+    assert r_match_again.status_code == 200
+    assert r_match_again.get_json()["stats"]["embedded"] == 0
+    assert engine.embedding_calls == 3
+
+    # Re-detecting at 0.55 reuses the 2 already-computed embeddings in memory
+    r_det_reuse = client.post(
+        "/member/admin/photos/nachtliedperi/detect-photo.json",
+        json={
+            "photo_name": "01_chor_gesamt.jpg",
+            "polygon": tilted_poly,
+            "threshold": 0.55,
+        },
+    )
+    assert r_det_reuse.status_code == 200
+    r_match_after_reuse = client.post(
+        "/member/admin/photos/match.json",
+        json={"tag_name": "nachtliedperi", "photo_name": "01_chor_gesamt.jpg"},
+    )
+    assert r_match_after_reuse.get_json()["stats"]["embedded"] == 0
+    assert engine.embedding_calls == 3
 
     # 8. "Alle löschen" clears all Gesichtsbereiche on p1
     r_clear_faces = client.post(
@@ -1297,4 +1333,12 @@ def test_admin_photo_navigation_skip_participants_and_tile_key_cache(
     assert ("soc", "nachtliedperi", p1.hash) in app.extensions[
         "verified_photo_tile_keys"
     ]
+
+    from socmanager.helpers.faces import get_default_face_engine
+
+    with app.app_context():
+        eng_a = get_default_face_engine()
+        eng_b = get_default_face_engine()
+        assert eng_a is eng_b
+        assert eng_a._rec_sess is None
 

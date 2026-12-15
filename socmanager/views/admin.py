@@ -39,13 +39,11 @@ from ..forms import (
 from ..helpers.faces import (
     DEFAULT_DET_THRESHOLD,
     FaceEngine,
-    _open_photo_rgb_matching_db,
     boxes_overlap,
     clamp_det_threshold,
-    extract_aligned_embedding_for_box,
     full_photo_polygon,
-    get_default_face_engine,
     normalize_polygon_points,
+    resolve_face_engine,
     save_resolved_draft_faces,
     scan_photo_faces,
 )
@@ -1410,10 +1408,7 @@ def tag_photo_scan_stream(tag_id: int) -> Response:
 
 
 def _resolve_face_engine() -> FaceEngine:
-    injected = current_app.extensions.get("face_engine")
-    if injected is not None:
-        return injected
-    return get_default_face_engine()
+    return resolve_face_engine()
 
 
 def _split_admin_tag_description(tag: Tag) -> tuple[str, str]:
@@ -1999,9 +1994,8 @@ def photo_save_faces_json(tag_name: str):
         abort(404)
 
     prev_mids = {f.member_id for f in photo.faces if f.member_id is not None}
-    engine = _resolve_face_engine()
     try:
-        save_resolved_draft_faces(session, photo, raw_faces, engine)
+        save_resolved_draft_faces(session, photo, raw_faces)
     except (KeyError, TypeError, ValueError) as exc:
         return jsonify({"ok": False, "error": str(exc)}), 400
 
@@ -2081,19 +2075,6 @@ def photo_create_face_json(tag_name: str):
         height=h,
         det_score=None,
     )
-
-    engine = _resolve_face_engine()
-    if engine.status()[0]:
-        raw_photopath = (tag.photopath or "").strip()
-        src_path = Path(raw_photopath) / photo.name if raw_photopath else None
-        if src_path is not None and src_path.is_file():
-            rgb = _open_photo_rgb_matching_db(photo, src_path)
-            try:
-                emb_bytes = extract_aligned_embedding_for_box(rgb, face, engine)
-                if emb_bytes is not None:
-                    face.embedding = emb_bytes
-            finally:
-                rgb.close()
 
     session.add(face)
     photo.faces.append(face)

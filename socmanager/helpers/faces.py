@@ -2,7 +2,8 @@
 
 from __future__ import annotations
 
-from collections.abc import Sequence
+from collections import defaultdict
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 import importlib.util
 import json
@@ -12,10 +13,10 @@ import struct
 from typing import Protocol
 
 import click
-from flask import Flask, current_app
+from flask import Flask, current_app, has_app_context
 from PIL import Image, ImageOps
-from sqlalchemy import delete, select
-from sqlalchemy.orm import Session
+from sqlalchemy import delete, or_, select
+from sqlalchemy.orm import Session, selectinload
 
 from ..db import get_engine
 from ..models import (
@@ -27,7 +28,7 @@ from ..models import (
     PhotoFace,
     Tag,
 )
-from .photos import MAX_PHOTO_PIXELS
+from .photos import MAX_PHOTO_PIXELS, compute_max_zoom, has_tile_pyramid
 
 DEFAULT_DET_THRESHOLD = 0.35
 MIN_DET_THRESHOLD = 0.10
@@ -610,21 +611,12 @@ def scan_photo_faces(
                 float(det.height),
             )
             reused_emb: bytes | None = None
-            best_iou = 0.80
+            best_iou = 0.85
             for c_box, c_emb in reusable_cache:
                 iou = box_iou(d_box, c_box)
                 if iou >= best_iou:
                     best_iou = iou
                     reused_emb = c_emb
-
-            if reused_emb is not None:
-                emb: bytes | None = reused_emb
-            else:
-                emb = engine.extract_embedding(
-                    rgb,
-                    (det.left, det.top, det.width, det.height),
-                    det.landmarks,
-                )
 
             new_face = PhotoFace(
                 photo_id=photo.id,
@@ -634,7 +626,7 @@ def scan_photo_faces(
                 height=det.height,
                 det_score=round(float(det.score), 4),
                 landmarks=json.dumps(det.landmarks) if det.landmarks else None,
-                embedding=emb,
+                embedding=reused_emb,
             )
             session.add(new_face)
             photo.faces.append(new_face)
@@ -656,9 +648,10 @@ def save_resolved_draft_faces(
     session: Session,
     photo: Photo,
     raw_faces: Sequence[dict],
-    engine: FaceEngine,
+    engine: FaceEngine | None = None,
 ) -> list[PhotoFace]:
-    """Validate that raw_faces have zero overlaps, extract 512-D embeddings, and persist them onto photo."""
+    """Validate that raw_faces have zero overlaps and persist geometry + landmarks immediately (embeddings are computed lazily before matching)."""
+    del engine
     parsed: list[tuple[int, int, int, int, float | None, list[tuple[float, float]] | None]] = []
     for item in raw_faces:
         rx = int(round(float(item["left"])))
@@ -685,45 +678,316 @@ def save_resolved_draft_faces(
             "Überlappende Gesichtsbereiche können nicht gespeichert werden."
         )
 
+    reusable_cache: list[tuple[tuple[float, float, float, float], bytes]] = [
+        (
+            (float(pf.left), float(pf.top), float(pf.width), float(pf.height)),
+            pf.embedding,
+        )
+        for pf in photo.faces
+        if pf.embedding is not None
+    ]
     for pf in list(photo.faces):
         session.delete(pf)
         photo.faces.remove(pf)
     session.flush()
 
-    raw_photopath = (photo.tag.photopath or "").strip() if photo.tag else ""
-    src_path = Path(raw_photopath) / photo.name if raw_photopath else None
-    rgb: Image.Image | None = None
-    if engine.status()[0] and src_path is not None and src_path.is_file():
-        rgb = _open_photo_rgb_matching_db(photo, src_path)
-
     created: list[PhotoFace] = []
-    try:
-        for x0, y0, w, h, sc, lm in sorted(parsed, key=lambda t: (t[0], t[1])):
-            face = PhotoFace(
-                photo_id=photo.id,
-                left=x0,
-                top=y0,
-                width=w,
-                height=h,
-                det_score=sc,
-                landmarks=json.dumps(lm) if lm else None,
-            )
-            if rgb is not None:
-                if lm is not None:
-                    emb = engine.extract_embedding(rgb, (x0, y0, w, h), lm)
-                else:
-                    emb = extract_aligned_embedding_for_box(rgb, face, engine)
-                if emb is not None:
-                    face.embedding = emb
-            session.add(face)
-            photo.faces.append(face)
-            created.append(face)
-        session.flush()
-    finally:
-        if rgb is not None:
-            rgb.close()
+    for x0, y0, w, h, sc, lm in sorted(parsed, key=lambda t: (t[0], t[1])):
+        d_box = (float(x0), float(y0), float(w), float(h))
+        reused_emb: bytes | None = None
+        best_iou = 0.85
+        for c_box, c_emb in reusable_cache:
+            iou = box_iou(d_box, c_box)
+            if iou >= best_iou:
+                best_iou = iou
+                reused_emb = c_emb
 
+        face = PhotoFace(
+            photo_id=photo.id,
+            left=x0,
+            top=y0,
+            width=w,
+            height=h,
+            det_score=sc,
+            landmarks=json.dumps(lm) if lm else None,
+            embedding=reused_emb,
+        )
+        session.add(face)
+        photo.faces.append(face)
+        created.append(face)
+    session.flush()
     return created
+
+
+def _stitch_cached_max_zoom_crop(
+    photo: Photo,
+    bounds: tuple[int, int, int, int],
+    *,
+    tile_root: Path,
+    tile_size: int,
+    tile_cache: dict[tuple[int, int], Image.Image],
+) -> Image.Image | None:
+    """Stitch (x0, y0, x1, y1) at 1:1 original resolution from max-zoom tiles, caching opened tiles per photo."""
+    if not has_tile_pyramid(tile_root, photo.hash):
+        return None
+    x0, y0, x1, y1 = bounds
+    if x1 <= x0 or y1 <= y0:
+        return None
+    max_z = compute_max_zoom(photo.width, photo.height, tile_size)
+    z_dir = tile_root / photo.hash / str(max_z)
+    if not z_dir.is_dir():
+        return None
+
+    tx_min = max(0, x0 // tile_size)
+    ty_min = max(0, y0 // tile_size)
+    tx_max = (x1 - 1) // tile_size
+    ty_max = (y1 - 1) // tile_size
+
+    canvas = Image.new("RGB", (x1 - x0, y1 - y0), (0, 0, 0))
+    for ty in range(ty_min, ty_max + 1):
+        for tx in range(tx_min, tx_max + 1):
+            key = (tx, ty)
+            rgb_tile = tile_cache.get(key)
+            if rgb_tile is None:
+                tpath = z_dir / f"{tx}_{ty}.jpg"
+                if not tpath.is_file():
+                    canvas.close()
+                    return None
+                with Image.open(tpath) as tim:
+                    rgb_tile = (
+                        tim.convert("RGB") if tim.mode != "RGB" else tim.copy()
+                    )
+                tile_cache[key] = rgb_tile
+
+            tile_x0 = tx * tile_size
+            tile_y0 = ty * tile_size
+            ix0 = max(x0, tile_x0)
+            iy0 = max(y0, tile_y0)
+            ix1 = min(x1, tile_x0 + rgb_tile.width)
+            iy1 = min(y1, tile_y0 + rgb_tile.height)
+            if ix1 > ix0 and iy1 > iy0:
+                sub = rgb_tile.crop(
+                    (
+                        ix0 - tile_x0,
+                        iy0 - tile_y0,
+                        ix1 - tile_x0,
+                        iy1 - tile_y0,
+                    )
+                )
+                canvas.paste(sub, (ix0 - x0, iy0 - y0))
+                sub.close()
+    return canvas
+
+
+def ensure_missing_face_embeddings(
+    session: Session,
+    instance_id: int,
+    *,
+    tag_name: str | None = None,
+    engine: FaceEngine | None = None,
+    tile_root: Path | None = None,
+    tile_size: int = 256,
+    progress_cb: Callable[[str], None] | None = None,
+) -> int:
+    """Populate missing 512-D embeddings for confirmed reference faces and target tag faces using fast 1:1 tiles."""
+    stmt = (
+        select(PhotoFace)
+        .join(Photo, PhotoFace.photo_id == Photo.id)
+        .join(Tag, Photo.tag_id == Tag.id)
+        .options(selectinload(PhotoFace.photo).selectinload(Photo.tag))
+        .where(
+            Tag.instance_id == instance_id,
+            PhotoFace.discarded.is_(False),
+            PhotoFace.embedding.is_(None),
+        )
+        .order_by(Photo.tag_id, Photo.id, PhotoFace.left, PhotoFace.id)
+    )
+    if tag_name:
+        stmt = stmt.where(
+            or_(
+                Tag.name == tag_name,
+                (PhotoFace.confirmed_by_id.is_not(None))
+                & (PhotoFace.member_id.is_not(None)),
+            )
+        )
+
+    missing_faces = list(session.scalars(stmt).all())
+    if not missing_faces:
+        return 0
+
+    resolved_engine = engine if engine is not None else resolve_face_engine()
+    if not resolved_engine.status()[0]:
+        return 0
+
+    if tile_root is None and has_app_context() and current_app.config.get("TILE_PATH"):
+        tile_root = Path(current_app.config["TILE_PATH"])
+        tile_size = int(current_app.config.get("TILE_SIZE", 256))
+
+    by_photo: dict[int, list[PhotoFace]] = defaultdict(list)
+    photos_by_id: dict[int, Photo] = {}
+    for f in missing_faces:
+        by_photo[f.photo_id].append(f)
+        photos_by_id[f.photo_id] = f.photo
+
+    computed = 0
+    total_photos = len(by_photo)
+    for p_idx, (pid, p_faces) in enumerate(by_photo.items(), start=1):
+        photo = photos_by_id[pid]
+        if progress_cb is not None:
+            tname = photo.tag.name if photo.tag else f"tag#{photo.tag_id}"
+            progress_cb(
+                f"  Berechne Vergleichsvektoren [{p_idx}/{total_photos}] {tname}/{photo.name} ({len(p_faces)} Bereiche) …"
+            )
+
+        tile_cache: dict[tuple[int, int], Image.Image] = {}
+        full_rgb: Image.Image | None = None
+        try:
+            for face in p_faces:
+                lm = (
+                    [tuple(pt) for pt in json.loads(face.landmarks)]
+                    if face.landmarks
+                    else None
+                )
+                cx = face.left + face.width * 0.5
+                cy = face.top + face.height * 0.5
+                pad = max(48.0, max(face.width, face.height) * 1.45)
+                px0 = max(0, int(round(cx - pad)))
+                py0 = max(0, int(round(cy - pad)))
+                px1 = min(photo.width, int(round(cx + pad)))
+                py1 = min(photo.height, int(round(cy + pad)))
+                if lm:
+                    px0 = max(
+                        0,
+                        min(px0, int(math.floor(min(x for x, _ in lm))) - 32),
+                    )
+                    py0 = max(
+                        0,
+                        min(py0, int(math.floor(min(y for _, y in lm))) - 32),
+                    )
+                    px1 = min(
+                        photo.width,
+                        max(px1, int(math.ceil(max(x for x, _ in lm))) + 32),
+                    )
+                    py1 = min(
+                        photo.height,
+                        max(py1, int(math.ceil(max(y for _, y in lm))) + 32),
+                    )
+
+                crop: Image.Image | None = None
+                if tile_root is not None:
+                    crop = _stitch_cached_max_zoom_crop(
+                        photo,
+                        (px0, py0, px1, py1),
+                        tile_root=tile_root,
+                        tile_size=tile_size,
+                        tile_cache=tile_cache,
+                    )
+
+                if crop is not None:
+                    try:
+                        local_box = (
+                            face.left - px0,
+                            face.top - py0,
+                            face.width,
+                            face.height,
+                        )
+                        local_lm = (
+                            [(lx - px0, ly - py0) for lx, ly in lm]
+                            if lm
+                            else None
+                        )
+                        if local_lm is None and crop.width >= 16 and crop.height >= 16:
+                            try:
+                                dets = resolved_engine.detect_in_rgb(
+                                    crop, det_thresh=0.15
+                                )
+                            except Exception:
+                                dets = []
+                            best_det: DetectedFace | None = None
+                            best_score = -1.0
+                            lb_f = (
+                                float(local_box[0]),
+                                float(local_box[1]),
+                                float(local_box[2]),
+                                float(local_box[3]),
+                            )
+                            for d in dets:
+                                gcx = d.left + d.width * 0.5
+                                gcy = d.top + d.height * 0.5
+                                iou = box_iou(
+                                    lb_f,
+                                    (
+                                        float(d.left),
+                                        float(d.top),
+                                        float(d.width),
+                                        float(d.height),
+                                    ),
+                                )
+                                center_in = (
+                                    local_box[0]
+                                    <= gcx
+                                    <= local_box[0] + local_box[2]
+                                    and local_box[1]
+                                    <= gcy
+                                    <= local_box[1] + local_box[3]
+                                )
+                                if iou >= 0.15 or center_in:
+                                    rank = iou + (0.5 if center_in else 0.0)
+                                    if rank > best_score:
+                                        best_score = rank
+                                        best_det = d
+                            if best_det is not None and best_det.landmarks:
+                                local_lm = list(best_det.landmarks)
+                                face.landmarks = json.dumps(
+                                    [(px0 + lx, py0 + ly) for lx, ly in local_lm]
+                                )
+
+                        emb = resolved_engine.extract_embedding(
+                            crop, local_box, local_lm  # type: ignore[arg-type]
+                        )
+                        if emb is not None:
+                            face.embedding = emb
+                            computed += 1
+                    finally:
+                        crop.close()
+                else:
+                    if full_rgb is None:
+                        raw_pp = (
+                            (photo.tag.photopath or "").strip()
+                            if photo.tag
+                            else ""
+                        )
+                        src_p = Path(raw_pp) / photo.name if raw_pp else None
+                        if src_p is not None and src_p.is_file():
+                            full_rgb = _open_photo_rgb_matching_db(photo, src_p)
+                    if full_rgb is not None:
+                        if lm is not None:
+                            emb = resolved_engine.extract_embedding(
+                                full_rgb,
+                                (
+                                    face.left,
+                                    face.top,
+                                    face.width,
+                                    face.height,
+                                ),
+                                lm,  # type: ignore[arg-type]
+                            )
+                        else:
+                            emb = extract_aligned_embedding_for_box(
+                                full_rgb, face, resolved_engine
+                            )
+                        if emb is not None:
+                            face.embedding = emb
+                            computed += 1
+        finally:
+            for cached_tile in tile_cache.values():
+                cached_tile.close()
+            if full_rgb is not None:
+                full_rgb.close()
+
+    if computed:
+        session.flush()
+    return computed
 
 
 class OnnxScrfdArcFaceEngine:
@@ -747,23 +1011,28 @@ class OnnxScrfdArcFaceEngine:
         models_dir: Path,
         *,
         det_thresh: float = DEFAULT_DET_THRESHOLD,
+        onnx_threads: int = 2,
     ) -> None:
         self.models_dir = Path(models_dir)
         self.det_thresh = clamp_det_threshold(det_thresh)
+        self.onnx_threads = max(1, int(onnx_threads))
         self._det_sess = None
         self._rec_sess = None
+        self._packages_ok: bool | None = None
 
     def status(self) -> tuple[bool, str]:
-        if importlib.util.find_spec("numpy") is None:
-            return (
-                False,
-                "Python-Paket „numpy“ ist noch nicht installiert (.venv/bin/pip install numpy onnxruntime).",
-            )
-        if importlib.util.find_spec("onnxruntime") is None:
-            return (
-                False,
-                "Python-Paket „onnxruntime“ ist noch nicht installiert (.venv/bin/pip install numpy onnxruntime).",
-            )
+        if self._packages_ok is None:
+            if importlib.util.find_spec("numpy") is None:
+                return (
+                    False,
+                    "Python-Paket „numpy“ ist noch nicht installiert (.venv/bin/pip install numpy onnxruntime).",
+                )
+            if importlib.util.find_spec("onnxruntime") is None:
+                return (
+                    False,
+                    "Python-Paket „onnxruntime“ ist noch nicht installiert (.venv/bin/pip install numpy onnxruntime).",
+                )
+            self._packages_ok = True
         det_path = self.models_dir / self.DET_FILENAME
         rec_path = self.models_dir / self.REC_FILENAME
         if not det_path.is_file() or not rec_path.is_file():
@@ -776,23 +1045,38 @@ class OnnxScrfdArcFaceEngine:
             f"Lokale ONNX-Engine bereit ({self.DET_FILENAME} + {self.REC_FILENAME}).",
         )
 
-    def _ensure_sessions(self) -> None:
-        if self._det_sess is not None and self._rec_sess is not None:
-            return
+    def _make_session_options(self):
         import onnxruntime as ort  # type: ignore[import-not-found]
 
         opts = ort.SessionOptions()
-        opts.intra_op_num_threads = 2
+        opts.intra_op_num_threads = self.onnx_threads
+        return opts
+
+    def _ensure_det_session(self) -> None:
+        if self._det_sess is not None:
+            return
+        import onnxruntime as ort  # type: ignore[import-not-found]
+
         self._det_sess = ort.InferenceSession(
             str(self.models_dir / self.DET_FILENAME),
-            sess_options=opts,
+            sess_options=self._make_session_options(),
             providers=["CPUExecutionProvider"],
         )
+
+    def _ensure_rec_session(self) -> None:
+        if self._rec_sess is not None:
+            return
+        import onnxruntime as ort  # type: ignore[import-not-found]
+
         self._rec_sess = ort.InferenceSession(
             str(self.models_dir / self.REC_FILENAME),
-            sess_options=opts,
+            sess_options=self._make_session_options(),
             providers=["CPUExecutionProvider"],
         )
+
+    def _ensure_sessions(self) -> None:
+        self._ensure_det_session()
+        self._ensure_rec_session()
 
     def detect_in_rgb(
         self,
@@ -804,7 +1088,7 @@ class OnnxScrfdArcFaceEngine:
         ok, msg = self.status()
         if not ok:
             raise RuntimeError(msg)
-        self._ensure_sessions()
+        self._ensure_det_session()
         assert self._det_sess is not None
         import numpy as np  # type: ignore[import-not-found]
 
@@ -946,7 +1230,7 @@ class OnnxScrfdArcFaceEngine:
         ok, _ = self.status()
         if not ok:
             return None
-        self._ensure_sessions()
+        self._ensure_rec_session()
         assert self._rec_sess is not None
         import numpy as np  # type: ignore[import-not-found]
 
@@ -963,10 +1247,37 @@ class OnnxScrfdArcFaceEngine:
 
 def get_default_face_engine() -> OnnxScrfdArcFaceEngine:
     models_dir = Path(current_app.config["FACE_MODELS_PATH"])
-    det_thresh = float(
+    det_thresh = clamp_det_threshold(
         current_app.config.get("FACE_DET_THRESHOLD", DEFAULT_DET_THRESHOLD)
     )
-    return OnnxScrfdArcFaceEngine(models_dir, det_thresh=det_thresh)
+    onnx_threads = max(
+        1, int(current_app.config.get("FACE_ONNX_THREADS", 2))
+    )
+    cache_key = (str(models_dir), det_thresh, onnx_threads)
+    cached = current_app.extensions.get("default_face_engine")
+    if isinstance(cached, tuple) and len(cached) == 2 and cached[0] == cache_key:
+        return cached[1]
+    engine = OnnxScrfdArcFaceEngine(
+        models_dir, det_thresh=det_thresh, onnx_threads=onnx_threads
+    )
+    current_app.extensions["default_face_engine"] = (cache_key, engine)
+    return engine
+
+
+def resolve_face_engine() -> FaceEngine:
+    """Return injected test FaceEngine if configured, otherwise process-cached default ONNX engine."""
+    if has_app_context():
+        injected = current_app.extensions.get("face_engine")
+        if injected is not None:
+            return injected
+        return get_default_face_engine()
+    from ..config import DefaultConfig
+
+    return OnnxScrfdArcFaceEngine(
+        Path(DefaultConfig.FACE_MODELS_PATH),
+        det_thresh=float(DefaultConfig.FACE_DET_THRESHOLD),
+        onnx_threads=int(DefaultConfig.FACE_ONNX_THREADS),
+    )
 
 
 def reset_whoiswho_data(session: Session, instance_id: int) -> dict[str, int]:

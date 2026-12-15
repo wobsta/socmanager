@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from collections import Counter, defaultdict
-from collections.abc import Iterable, Sequence
+from collections.abc import Callable, Iterable, Sequence
 import datetime
 import hashlib
 import io
@@ -30,7 +30,12 @@ from ..models import (
     Tag,
     member_tag_table,
 )
-from .faces import _open_photo_rgb_matching_db, cosine_similarity, unpack_embedding
+from .faces import (
+    _open_photo_rgb_matching_db,
+    cosine_similarity,
+    ensure_missing_face_embeddings,
+    unpack_embedding,
+)
 from .photos import compute_max_zoom, has_tile_pyramid
 from .recordings import is_safe_path_component
 
@@ -947,8 +952,15 @@ def match_instance_photos(
     *,
     tag_name: str | None = None,
     min_score: float = MIN_MATCH_SCORE,
+    progress_cb: Callable[[str], None] | None = None,
 ) -> dict[str, int]:
-    """Run Who-is-Who automatic matching across one tag or all photo tags of an instance."""
+    """Ensure any missing 512-D embeddings exist, then run Who-is-Who automatic matching across one or all photo tags."""
+    embedded_count = ensure_missing_face_embeddings(
+        session,
+        instance_id,
+        tag_name=tag_name,
+        progress_cb=progress_cb,
+    )
     opted_out_ids = load_opted_out_member_ids(session, instance_id)
     rec_root = (
         Path(current_app.config["RECORDING_PATH"])
@@ -984,7 +996,13 @@ def match_instance_photos(
         stmt = stmt.where(Tag.name == tag_name)
     tags = session.scalars(stmt).all()
 
-    totals = {"tags": 0, "photos": 0, "auto_matched": 0, "confirmed_kept": 0}
+    totals = {
+        "tags": 0,
+        "photos": 0,
+        "embedded": embedded_count,
+        "auto_matched": 0,
+        "confirmed_kept": 0,
+    }
     for t in tags:
         res = match_tag_photos(
             session,
@@ -1073,11 +1091,13 @@ def match_whoiswho_command(tag_name: str | None, min_score: float) -> None:
             inst.id,
             tag_name=tag_name,
             min_score=min_score,
+            progress_cb=click.echo,
         )
         session.commit()
 
     click.echo(
-        f"Who-is-Who-Matching abgeschlossen ({stats['tags']} Alben, {stats['photos']} Fotos): "
+        f"Who-is-Who-Matching abgeschlossen ({stats['tags']} Alben, {stats['photos']} Fotos, "
+        f"{stats['embedded']} neue Vektoren): "
         f"{stats['auto_matched']} automatische Zuordnungen, "
         f"{stats['confirmed_kept']} bestätigte Zuordnungen beibehalten."
     )

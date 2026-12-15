@@ -27,6 +27,7 @@ class DefaultConfig:
         else BASE_DIR
     ) / "models"
     FACE_DET_THRESHOLD = 0.35
+    FACE_ONNX_THREADS = 2
     THUMB_SIZE = 150
     MID_SIZE = 750
     TILE_SIZE = 256
