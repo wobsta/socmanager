@@ -752,6 +752,11 @@
     roiPolygon = null;
     lastUsedThresh = null;
     isDraftUnsaved = false;
+    var prevParticipants = Array.isArray(cfg.participants) ? cfg.participants : [];
+    var prevTagName = cfg.tagName;
+    if (!Array.isArray(nextCfg.participants) && nextCfg.tagName === prevTagName) {
+      nextCfg.participants = prevParticipants;
+    }
     cfg = nextCfg;
     W = cfg.width;
     H = cfg.height;
@@ -771,14 +776,15 @@
     var se = pxToLatLng(W, H);
     imageBounds = L.latLngBounds(se, nw);
 
+    fitPhoto(false);
+    map.setMaxBounds(imageBounds.pad(0.35));
+
     if (cfg.tilesReady) {
       activeImageLayer = buildPyramidLayer(cfg).addTo(map);
     } else {
       activeImageLayer = L.imageOverlay(cfg.fallbackUrl, imageBounds).addTo(map);
     }
 
-    map.setMaxBounds(imageBounds.pad(0.35));
-    fitPhoto(false);
     updateZoomIndicator();
     recomputeOverlaps();
     renderRoiOverlay();
@@ -1205,7 +1211,10 @@
     }
     var mySeq = ++navSeq;
     var sep = targetUrl.indexOf("?") >= 0 ? "&" : "?";
-    fetch(targetUrl + sep + "json=1", {
+    var extra = (Array.isArray(cfg.participants) && cfg.participants.length > 0)
+      ? "json=1&skip_participants=1"
+      : "json=1";
+    fetch(targetUrl + sep + extra, {
       headers: { "Accept": "application/json" },
       credentials: "same-origin"
     }).then(function (resp) {
@@ -1215,7 +1224,7 @@
       if (mySeq !== navSeq) return;
       applyPhotoPayload(nextCfg);
       if (window.history && window.history.pushState) {
-        window.history.pushState({ socAdminPhotoCfg: nextCfg }, "", nextCfg.selfUrl || targetUrl);
+        window.history.pushState({ socAdminPhotoCfg: cfg }, "", cfg.selfUrl || targetUrl);
       }
     }).catch(function () {
       window.location.href = targetUrl;

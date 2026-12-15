@@ -64,6 +64,7 @@ from ..helpers.whoiswho import (
     encode_custom_upload_avatar_jpeg,
     is_whoiswho_enabled,
     load_opted_out_member_ids,
+    load_tag_participants,
     refresh_avatars_for_members,
     refresh_member_avatar,
     release_photo_lock,
@@ -2162,21 +2163,12 @@ def photo_collab_lock_json(tag_name: str):
         )
 
     opted_out_ids = load_opted_out_member_ids(session, tag.instance_id)
-    participants = [
-        {
-            "id": m.id,
-            "name": f"{m.firstname} {m.lastname}",
-            "voice": m.voice_name or "",
-        }
-        for m in session.scalars(
-            select(Member)
-            .join(member_tag_table, member_tag_table.c.member_id == Member.id)
-            .options(selectinload(Member.tags))
-            .where(member_tag_table.c.tag_id == tag.id)
-            .order_by(Member.lastname, Member.firstname, Member.id)
-        ).all()
-        if m.id not in opted_out_ids
-    ]
+    participants = load_tag_participants(
+        session,
+        tag.id,
+        instance_id=tag.instance_id,
+        exclude_member_ids=opted_out_ids,
+    )
 
     session.commit()
     rem_sec = max(1, int((lock.expires_at - now).total_seconds()))
@@ -2376,19 +2368,28 @@ def photo_collab_release_json(tag_name: str):
 def photo_tile(tag_name: str, photo_hash: str, z: int, x: int, y: int):
     if not is_safe_path_component(photo_hash):
         abort(404)
-    session = get_db()
-    photo_id = session.scalar(
-        select(Photo.id)
-        .join(Tag, Photo.tag_id == Tag.id)
-        .join(Instance, Tag.instance_id == Instance.id)
-        .where(
-            Instance.name == current_app.config["INSTANCE_NAME"],
-            Tag.name == tag_name,
-            Photo.hash == photo_hash,
-        )
+    inst_name = str(current_app.config["INSTANCE_NAME"])
+    cache_key = (inst_name, tag_name, photo_hash)
+    verified_keys: set[tuple[str, str, str]] = current_app.extensions.setdefault(
+        "verified_photo_tile_keys", set()
     )
-    if photo_id is None:
-        abort(404)
+    if cache_key not in verified_keys:
+        session = get_db()
+        photo_id = session.scalar(
+            select(Photo.id)
+            .join(Tag, Photo.tag_id == Tag.id)
+            .join(Instance, Tag.instance_id == Instance.id)
+            .where(
+                Instance.name == inst_name,
+                Tag.name == tag_name,
+                Photo.hash == photo_hash,
+            )
+        )
+        if photo_id is None:
+            abort(404)
+        if len(verified_keys) >= 8192:
+            verified_keys.clear()
+        verified_keys.add(cache_key)
 
     tile_file = (
         Path(current_app.config["TILE_PATH"])
@@ -2403,6 +2404,7 @@ def photo_tile(tag_name: str, photo_hash: str, z: int, x: int, y: int):
         tile_file,
         mimetype="image/jpeg",
         conditional=True,
+        etag=f"tile-{photo_hash}-{z}-{x}-{y}",
         max_age=31536000,
     )
 

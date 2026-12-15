@@ -1226,3 +1226,75 @@ def test_member_whoiswho_search_reciprocity_avatar_upload_and_5min_collab_lock(
         ).status_code
         == 200
     )
+
+
+def test_admin_photo_navigation_skip_participants_and_tile_key_cache(
+    make_app,
+    db_session: Session,
+    soc_world: dict,
+    tmp_path: Path,
+) -> None:
+    photo_root = tmp_path / "photos"
+    album_dir = photo_root / "20261120_peri"
+    spool = tmp_path / "spool"
+    _prepare_distinct_photos_from_banner(album_dir)
+
+    peri_tag = soc_world["tags"]["nachtliedperi"]
+    peri_tag.photopath = str(album_dir)
+    db_session.commit()
+
+    list(
+        scan_tag_photos(
+            db_session,
+            peri_tag,
+            thumb_root=spool / "thumb",
+            mid_root=spool / "mid",
+            tile_root=spool / "tiles",
+        )
+    )
+    db_session.commit()
+
+    p1 = db_session.scalar(
+        select(Photo).where(
+            Photo.tag_id == peri_tag.id, Photo.name == "01_chor_gesamt.jpg"
+        )
+    )
+    assert p1 is not None
+
+    app = make_app(
+        PHOTO_PATH=photo_root,
+        THUMB_PATH=spool / "thumb",
+        MID_PATH=spool / "mid",
+        TILE_PATH=spool / "tiles",
+    )
+    client = app.test_client()
+    set_auth_cookie(app, client, soc_world["admin"])
+
+    r_full = client.get(
+        "/member/admin/photos/nachtliedperi/index.html?photo=01_chor_gesamt.jpg&json=1"
+    )
+    assert r_full.status_code == 200
+    full_json = r_full.get_json()
+    assert isinstance(full_json.get("participants"), list)
+    assert len(full_json["participants"]) >= 2
+    voices = {p["name"]: p["voice"] for p in full_json["participants"]}
+    assert voices.get("Clara Sängerin") == "Sopran"
+
+    second_name = full_json["nextPhoto"]["name"]
+    r_skip = client.get(
+        f"/member/admin/photos/nachtliedperi/index.html?photo={second_name}&json=1&skip_participants=1"
+    )
+    assert r_skip.status_code == 200
+    skip_json = r_skip.get_json()
+    assert "participants" not in skip_json
+    assert skip_json["name"] == second_name
+
+    r_tile = client.get(
+        f"/member/photos/nachtliedperi/tiles/{p1.hash}/0/0_0.jpg"
+    )
+    assert r_tile.status_code == 200
+    assert f"tile-{p1.hash}-0-0-0" in (r_tile.headers.get("ETag") or "")
+    assert ("soc", "nachtliedperi", p1.hash) in app.extensions[
+        "verified_photo_tile_keys"
+    ]
+

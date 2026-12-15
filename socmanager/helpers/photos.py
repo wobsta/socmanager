@@ -11,7 +11,7 @@ import shutil
 import uuid
 
 import click
-from flask import Flask, current_app
+from flask import Flask, current_app, has_app_context
 from PIL import Image, ImageOps
 from sqlalchemy import select
 from sqlalchemy.orm import Session, selectinload
@@ -444,6 +444,10 @@ def scan_tag_photos(
             yield f"  Entfernt: {orphan_name} (nicht mehr im Verzeichnis vorhanden)\n"
 
     session.flush()
+    if removed_hashes and has_app_context():
+        tile_cache = current_app.extensions.get("verified_photo_tile_keys")
+        if isinstance(tile_cache, set):
+            tile_cache.clear()
     for dead_hash in removed_hashes:
         if _is_md5_hex(dead_hash):
             shutil.rmtree(tile_root / dead_hash, ignore_errors=True)

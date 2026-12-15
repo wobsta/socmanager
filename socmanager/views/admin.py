@@ -65,6 +65,7 @@ from ..helpers.sepa import (
     default_collection_date,
 )
 from ..helpers.whoiswho import (
+    load_tag_participants,
     match_instance_photos,
     refresh_avatars_for_members,
 )
@@ -1676,20 +1677,17 @@ def photos_whoiswho_album(tag_name: str):
         if photo is None:
             abort(404)
 
-        participants = [
-            {
-                "id": m.id,
-                "name": f"{m.firstname} {m.lastname}",
-                "voice": m.voice_name or "",
-            }
-            for m in session.scalars(
-                select(Member)
-                .join(member_tag_table, member_tag_table.c.member_id == Member.id)
-                .options(selectinload(Member.tags))
-                .where(member_tag_table.c.tag_id == tag.id)
-                .order_by(Member.lastname, Member.firstname, Member.id)
-            ).all()
-        ]
+        is_json = request.args.get("json") == "1"
+        skip_participants = (
+            is_json and request.args.get("skip_participants") == "1"
+        )
+        participants = (
+            None
+            if skip_participants
+            else load_tag_participants(
+                session, tag.id, instance_id=tag.instance_id
+            )
+        )
 
         prev_name = photo_names[target_idx - 1] if target_idx > 0 else None
         next_name = (
@@ -1766,7 +1764,6 @@ def photos_whoiswho_album(tag_name: str):
             ),
             "defaultThreshold": default_thresh,
             "engineOk": engine_ok,
-            "participants": participants,
             "faces": _serialize_admin_faces(photo),
             "urls": {
                 "detectPhoto": url_for(
@@ -1794,7 +1791,9 @@ def photos_whoiswho_album(tag_name: str):
                 ).replace("999999", "{id}"),
             },
         }
-        if request.args.get("json") == "1":
+        if participants is not None:
+            viewer_payload["participants"] = participants
+        if is_json:
             return jsonify(viewer_payload)
 
         return render_template(

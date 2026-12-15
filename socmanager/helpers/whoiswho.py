@@ -76,6 +76,55 @@ def load_opted_out_member_ids(session: Session, instance_id: int) -> set[int]:
     )
 
 
+def load_tag_participants(
+    session: Session,
+    tag_id: int,
+    *,
+    instance_id: int,
+    exclude_member_ids: set[int] | None = None,
+) -> list[dict]:
+    """Load sorted project participants with voice group without hydrating full Member.tags ORM collections."""
+    member_rows = session.execute(
+        select(Member.id, Member.firstname, Member.lastname)
+        .join(member_tag_table, member_tag_table.c.member_id == Member.id)
+        .where(member_tag_table.c.tag_id == tag_id)
+        .order_by(Member.lastname, Member.firstname, Member.id)
+    ).all()
+    if exclude_member_ids:
+        member_rows = [
+            row for row in member_rows if int(row.id) not in exclude_member_ids
+        ]
+    if not member_rows:
+        return []
+
+    m_ids = [int(row.id) for row in member_rows]
+    voice_tags_by_mid: dict[int, set[str]] = defaultdict(set)
+    for mid, vname in session.execute(
+        select(member_tag_table.c.member_id, Tag.name)
+        .join(Tag, Tag.id == member_tag_table.c.tag_id)
+        .where(
+            Tag.instance_id == instance_id,
+            Tag.name.in_(VOICE_NAMES),
+            member_tag_table.c.member_id.in_(m_ids),
+        )
+    ).all():
+        voice_tags_by_mid[int(mid)].add(str(vname))
+
+    participants: list[dict] = []
+    for row in member_rows:
+        mid = int(row.id)
+        vset = voice_tags_by_mid.get(mid, ())
+        voice = next((v for v in VOICE_NAMES if v in vset), "")
+        participants.append(
+            {
+                "id": mid,
+                "name": f"{row.firstname} {row.lastname}",
+                "voice": voice,
+            }
+        )
+    return participants
+
+
 def _parse_date_from_tag_fallback(tag: Tag) -> datetime.date | None:
     for raw_path in ((tag.recording or "").strip(), (tag.photopath or "").strip()):
         if not raw_path:

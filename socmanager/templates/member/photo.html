@@ -709,14 +709,15 @@
     var se = map.unproject([W, H], maxZ);
     imageBounds = L.latLngBounds(se, nw);
 
+    fitPhoto(false);
+    map.setMaxBounds(imageBounds.pad(0.35));
+
     if (cfg.tilesReady) {
       activeImageLayer = buildPyramidLayer(cfg).addTo(map);
     } else {
       activeImageLayer = L.imageOverlay(cfg.fallbackUrl, imageBounds).addTo(map);
     }
 
-    map.setMaxBounds(imageBounds.pad(0.35));
-    fitPhoto(false);
     updateZoomIndicator();
     renderReadonlyLabels();
     syncCollabBannerHint();
