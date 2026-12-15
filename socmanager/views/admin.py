@@ -4,6 +4,7 @@ from dataclasses import dataclass
 import datetime
 from email.message import EmailMessage
 from email.utils import formatdate
+import json
 import os
 from pathlib import Path
 import smtplib
@@ -42,6 +43,7 @@ from ..helpers.faces import (
     boxes_overlap,
     clamp_det_threshold,
     full_photo_polygon,
+    iter_scan_photo_faces,
     normalize_polygon_points,
     resolve_face_engine,
     save_resolved_draft_faces,
@@ -1939,8 +1941,106 @@ def photo_detect_single_json(tag_name: str):
         if (max(xs) - min(xs)) < 6 or (max(ys) - min(ys)) < 6:
             abort(400)
 
-    prev_mids = {f.member_id for f in photo.faces if f.member_id is not None}
     poly_tuples = [(pt[0], pt[1]) for pt in polygon_pts]
+    wants_stream = bool(payload.get("stream")) or (
+        "application/x-ndjson" in (request.headers.get("Accept") or "")
+    )
+    if wants_stream:
+        app_obj = current_app._get_current_object()  # type: ignore[attr-defined]
+        get_engine(app_obj)
+        factory = app_obj.extensions["sqlalchemy_session_factory"]
+        tile_root = Path(app_obj.config["TILE_PATH"])
+        tile_size = int(app_obj.config["TILE_SIZE"])
+        target_photo_id = photo.id
+
+        def _generate_ndjson():
+            with factory() as stream_session:
+                try:
+                    s_photo = stream_session.scalar(
+                        select(Photo)
+                        .options(
+                            selectinload(Photo.tag),
+                            selectinload(Photo.faces),
+                        )
+                        .where(Photo.id == target_photo_id)
+                    )
+                    if s_photo is None:
+                        yield (
+                            json.dumps(
+                                {"type": "result", "ok": False, "error": "Foto nicht gefunden."}
+                            )
+                            + "\n"
+                        )
+                        return
+
+                    s_prev_mids = {
+                        f.member_id
+                        for f in s_photo.faces
+                        if f.member_id is not None
+                    }
+                    final_stats: dict | None = None
+                    for ev in iter_scan_photo_faces(
+                        stream_session,
+                        s_photo,
+                        engine,
+                        polygon=poly_tuples,
+                        det_thresh=det_thresh,
+                        tile_root=tile_root,
+                        tile_size=tile_size,
+                    ):
+                        if ev.get("type") == "progress":
+                            yield json.dumps(ev) + "\n"
+                        elif ev.get("type") == "scan_done":
+                            final_stats = ev["stats"]
+
+                    assert final_stats is not None
+                    if s_prev_mids:
+                        refresh_avatars_for_members(stream_session, s_prev_mids)
+                    stream_session.commit()
+
+                    if not final_stats.get("saved", False):
+                        draft_faces = final_stats.pop("draft_faces", [])
+                        res_obj = {
+                            "type": "result",
+                            "ok": True,
+                            "saved": False,
+                            "stats": final_stats,
+                            "faces": draft_faces,
+                        }
+                    else:
+                        refreshed = stream_session.scalar(
+                            select(Photo)
+                            .options(_admin_photo_faces_load_option())
+                            .where(Photo.id == target_photo_id)
+                        )
+                        assert refreshed is not None
+                        res_obj = {
+                            "type": "result",
+                            "ok": True,
+                            "saved": True,
+                            "stats": final_stats,
+                            "faces": _serialize_admin_faces(refreshed),
+                        }
+                    yield json.dumps(res_obj) + "\n"
+                except Exception as exc:
+                    stream_session.rollback()
+                    yield (
+                        json.dumps(
+                            {"type": "result", "ok": False, "error": str(exc)}
+                        )
+                        + "\n"
+                    )
+
+        return Response(
+            _generate_ndjson(),
+            mimetype="application/x-ndjson",
+            headers={
+                "X-Accel-Buffering": "no",
+                "Cache-Control": "no-cache, no-store, must-revalidate",
+            },
+        )
+
+    prev_mids = {f.member_id for f in photo.faces if f.member_id is not None}
     stats = scan_photo_faces(
         session,
         photo,

@@ -3,13 +3,14 @@
 from __future__ import annotations
 
 from collections import defaultdict
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Iterator, Sequence
 from dataclasses import dataclass
 import importlib.util
 import json
 import math
 from pathlib import Path
 import struct
+import time
 from typing import Protocol
 
 import click
@@ -28,7 +29,12 @@ from ..models import (
     PhotoFace,
     Tag,
 )
-from .photos import MAX_PHOTO_PIXELS, compute_max_zoom, has_tile_pyramid
+from .photos import (
+    MAX_PHOTO_PIXELS,
+    compute_max_zoom,
+    has_tile_pyramid,
+    level_dimensions,
+)
 
 DEFAULT_DET_THRESHOLD = 0.35
 MIN_DET_THRESHOLD = 0.10
@@ -318,19 +324,29 @@ def polygon_bounding_box(
     return (x0, y0, x1 - x0, y1 - y0)
 
 
+def choose_window_sizes(roi: tuple[int, int, int, int]) -> tuple[int, int]:
+    """Scale (coarse_win, fine_win) to Chorbereich span; keeps (1280, 640) for all ROIs <= 6400px."""
+    _, _, rw, rh = roi
+    max_span = max(1, int(rw), int(rh))
+    fine_win = max(640, int(math.ceil(max_span / 10.0)))
+    fine_win = ((fine_win + 31) // 32) * 32
+    return (fine_win * 2, fine_win)
+
+
 def plan_detection_windows(
     roi: tuple[int, int, int, int],
     *,
-    window_sizes: Sequence[int] = (1280, 640),
+    window_sizes: Sequence[int] | None = None,
     overlap: float = 0.25,
     poly: Sequence[tuple[int, int]] | None = None,
 ) -> list[tuple[int, int, int, int]]:
-    """Plan whole-ROI pass plus multi-scale overlapping windows (including native 1:1 640px windows)."""
+    """Plan whole-ROI pass plus adaptive multi-scale overlapping windows pruned to Chorbereich poly."""
     rx, ry, rw, rh = roi
     windows: list[tuple[int, int, int, int]] = [(rx, ry, rw, rh)]
     seen = set(windows)
+    eff_sizes = choose_window_sizes(roi) if window_sizes is None else window_sizes
 
-    for wsize in window_sizes:
+    for wsize in eff_sizes:
         if rw <= int(wsize * 1.15) and rh <= int(wsize * 1.15):
             continue
         win_w = min(rw, int(wsize))
@@ -484,68 +500,227 @@ def extract_aligned_embedding_for_box(
     return engine.extract_embedding(rgb, box, lm)  # type: ignore[arg-type]
 
 
-def scan_photo_faces(
+def _stitch_pyramid_level_roi(
+    photo: Photo,
+    roi_bbox: tuple[int, int, int, int],
+    *,
+    z: int,
+    max_z: int,
+    tile_root: Path,
+    tile_size: int = 256,
+) -> tuple[Image.Image, int, int, float, float] | None:
+    """Stitch only roi_bbox at pyramid zoom level z without decoding the full multi-megapixel source file."""
+    z_dir = tile_root / photo.hash / str(z)
+    if not z_dir.is_dir():
+        return None
+    lw, lh = level_dimensions(photo.width, photo.height, z, max_z)
+    sx = lw / max(1, photo.width)
+    sy = lh / max(1, photo.height)
+    rx, ry, rw, rh = roi_bbox
+
+    lx0 = max(0, min(lw - 1, int(math.floor(rx * sx))))
+    ly0 = max(0, min(lh - 1, int(math.floor(ry * sy))))
+    lx1 = max(lx0 + 1, min(lw, int(math.ceil((rx + rw) * sx))))
+    ly1 = max(ly0 + 1, min(lh, int(math.ceil((ry + rh) * sy))))
+
+    tx_min = max(0, lx0 // tile_size)
+    ty_min = max(0, ly0 // tile_size)
+    tx_max = (lx1 - 1) // tile_size
+    ty_max = (ly1 - 1) // tile_size
+
+    canvas = Image.new("RGB", (lx1 - lx0, ly1 - ly0), (0, 0, 0))
+    for ty in range(ty_min, ty_max + 1):
+        for tx in range(tx_min, tx_max + 1):
+            tpath = z_dir / f"{tx}_{ty}.jpg"
+            if not tpath.is_file():
+                canvas.close()
+                return None
+            with Image.open(tpath) as tim:
+                rgb_tile = tim.convert("RGB") if tim.mode != "RGB" else tim.copy()
+            tile_x0 = tx * tile_size
+            tile_y0 = ty * tile_size
+            ix0 = max(lx0, tile_x0)
+            iy0 = max(ly0, tile_y0)
+            ix1 = min(lx1, tile_x0 + rgb_tile.width)
+            iy1 = min(ly1, tile_y0 + rgb_tile.height)
+            if ix1 > ix0 and iy1 > iy0:
+                sub = rgb_tile.crop(
+                    (
+                        ix0 - tile_x0,
+                        iy0 - tile_y0,
+                        ix1 - tile_x0,
+                        iy1 - tile_y0,
+                    )
+                )
+                canvas.paste(sub, (ix0 - lx0, iy0 - ly0))
+                sub.close()
+            rgb_tile.close()
+    return (canvas, lx0, ly0, sx, sy)
+
+
+def _load_detection_roi_image(
+    photo: Photo,
+    src_path: Path | None,
+    roi_bbox: tuple[int, int, int, int],
+    windows: Sequence[tuple[int, int, int, int]],
+    *,
+    tile_root: Path | None = None,
+    tile_size: int = 256,
+) -> tuple[Image.Image, int, int, float, float] | None:
+    """Load Chorbereich ROI from the optimal pre-built tile pyramid level (falling back to full source file)."""
+    if tile_root is not None and has_tile_pyramid(tile_root, photo.hash):
+        max_z = compute_max_zoom(photo.width, photo.height, tile_size)
+        min_span = min(max(ww, wh) for _, _, ww, wh in windows)
+        z = max_z
+        while z > 0 and (1 << (max_z - (z - 1))) * 640 <= min_span:
+            z -= 1
+        _, _, rw, rh = roi_bbox
+        full_area = max(1, photo.width * photo.height)
+        use_tiles = (
+            z < max_z
+            or (rw * rh) < (full_area * 0.85)
+            or full_area >= 20_000_000
+            or src_path is None
+            or not src_path.is_file()
+        )
+        if use_tiles:
+            stitched = _stitch_pyramid_level_roi(
+                photo,
+                roi_bbox,
+                z=z,
+                max_z=max_z,
+                tile_root=tile_root,
+                tile_size=tile_size,
+            )
+            if stitched is not None:
+                return stitched
+
+    if src_path is not None and src_path.is_file():
+        return (_open_photo_rgb_matching_db(photo, src_path), 0, 0, 1.0, 1.0)
+    return None
+
+
+def iter_scan_photo_faces(
     session: Session,
     photo: Photo,
     engine: FaceEngine,
     *,
     polygon: Sequence[tuple[int, int]],
     det_thresh: float = DEFAULT_DET_THRESHOLD,
-    window_sizes: Sequence[int] = (1280, 640),
-) -> dict:
-    """Detect faces inside polygon at det_thresh; persist directly only if all boxes are overlap-free."""
+    window_sizes: Sequence[int] | None = None,
+    tile_root: Path | None = None,
+    tile_size: int = 256,
+) -> Iterator[dict]:
+    """Stream progress dicts across detection windows, then yield final {'type': 'scan_done', 'stats': ...}."""
     threshold_used = clamp_det_threshold(det_thresh)
     if len(polygon) < 3:
-        return {
-            "status": "invalid_polygon",
-            "saved": False,
-            "detected_boxes": 0,
-            "overlap_count": 0,
-            "det_thresh": threshold_used,
+        yield {
+            "type": "scan_done",
+            "stats": {
+                "status": "invalid_polygon",
+                "saved": False,
+                "detected_boxes": 0,
+                "overlap_count": 0,
+                "det_thresh": threshold_used,
+            },
         }
+        return
+
+    if tile_root is None and has_app_context() and current_app.config.get("TILE_PATH"):
+        tile_root = Path(current_app.config["TILE_PATH"])
+        tile_size = int(current_app.config.get("TILE_SIZE", 256))
 
     raw_photopath = (photo.tag.photopath or "").strip() if photo.tag else ""
     src_path = Path(raw_photopath) / photo.name if raw_photopath else None
-    if src_path is None or not src_path.is_file():
-        return {
-            "status": "missing_file",
-            "saved": False,
-            "detected_boxes": 0,
-            "overlap_count": 0,
-            "det_thresh": threshold_used,
-        }
 
-    rgb = _open_photo_rgb_matching_db(photo, src_path)
+    roi_bbox = polygon_bounding_box(photo, polygon)
+    windows = plan_detection_windows(
+        roi_bbox,
+        window_sizes=window_sizes,
+        poly=polygon,
+    )
+    total_windows = len(windows)
+    yield {"type": "progress", "done": 0, "total": total_windows}
+
+    loaded = _load_detection_roi_image(
+        photo,
+        src_path,
+        roi_bbox,
+        windows,
+        tile_root=tile_root,
+        tile_size=tile_size,
+    )
+    if loaded is None:
+        yield {
+            "type": "scan_done",
+            "stats": {
+                "status": "missing_file",
+                "saved": False,
+                "detected_boxes": 0,
+                "overlap_count": 0,
+                "det_thresh": threshold_used,
+            },
+        }
+        return
+
+    roi_rgb, lx0, ly0, sx, sy = loaded
+    last_emit = time.monotonic()
     try:
-        roi_bbox = polygon_bounding_box(photo, polygon)
-        windows = plan_detection_windows(
-            roi_bbox,
-            window_sizes=window_sizes,
-            poly=polygon,
-        )
         raw_detections: list[DetectedFace] = []
-        for wx, wy, ww, wh in windows:
-            crop = rgb.crop((wx, wy, wx + ww, wy + wh))
+        is_native_scale = abs(sx - 1.0) < 1e-9 and abs(sy - 1.0) < 1e-9
+        for win_idx, (wx, wy, ww, wh) in enumerate(windows, start=1):
+            if is_native_scale:
+                cx0 = max(0, min(roi_rgb.width - 1, wx - lx0))
+                cy0 = max(0, min(roi_rgb.height - 1, wy - ly0))
+                cx1 = max(cx0 + 1, min(roi_rgb.width, wx + ww - lx0))
+                cy1 = max(cy0 + 1, min(roi_rgb.height, wy + wh - ly0))
+            else:
+                cx0 = max(0, min(roi_rgb.width - 1, int(round(wx * sx)) - lx0))
+                cy0 = max(0, min(roi_rgb.height - 1, int(round(wy * sy)) - ly0))
+                cx1 = max(cx0 + 1, min(roi_rgb.width, int(round((wx + ww) * sx)) - lx0))
+                cy1 = max(cy0 + 1, min(roi_rgb.height, int(round((wy + wh) * sy)) - ly0))
+
+            crop = roi_rgb.crop((cx0, cy0, cx1, cy1))
             try:
                 sub_dets = engine.detect_in_rgb(crop, det_thresh=threshold_used)
             finally:
                 crop.close()
+
             for d in sub_dets:
                 if d.score < threshold_used:
                     continue
-                gx = max(0, min(photo.width - 4, wx + d.left))
-                gy = max(0, min(photo.height - 4, wy + d.top))
-                gw = max(4, min(photo.width - gx, d.width))
-                gh = max(4, min(photo.height - gy, d.height))
+                if is_native_scale:
+                    raw_gx = lx0 + cx0 + d.left
+                    raw_gy = ly0 + cy0 + d.top
+                    raw_gw = d.width
+                    raw_gh = d.height
+                else:
+                    raw_gx = int(round((lx0 + cx0 + d.left) / sx))
+                    raw_gy = int(round((ly0 + cy0 + d.top) / sy))
+                    raw_gw = int(round(d.width / sx))
+                    raw_gh = int(round(d.height / sy))
+
+                gx = max(0, min(photo.width - 4, raw_gx))
+                gy = max(0, min(photo.height - 4, raw_gy))
+                gw = max(4, min(photo.width - gx, raw_gw))
+                gh = max(4, min(photo.height - gy, raw_gh))
                 if not is_box_in_polygon(
                     (float(gx), float(gy), float(gw), float(gh)), polygon
                 ):
                     continue
-                glms = (
-                    [(wx + px, wy + py) for px, py in d.landmarks]
-                    if d.landmarks
-                    else None
-                )
+                if d.landmarks:
+                    if is_native_scale:
+                        glms = [
+                            (lx0 + cx0 + px, ly0 + cy0 + py)
+                            for px, py in d.landmarks
+                        ]
+                    else:
+                        glms = [
+                            ((lx0 + cx0 + px) / sx, (ly0 + cy0 + py) / sy)
+                            for px, py in d.landmarks
+                        ]
+                else:
+                    glms = None
                 raw_detections.append(
                     DetectedFace(
                         left=gx,
@@ -556,6 +731,19 @@ def scan_photo_faces(
                         landmarks=glms,
                     )
                 )
+
+            now_t = time.monotonic()
+            if (
+                win_idx == 1
+                or win_idx == total_windows
+                or (now_t - last_emit) >= 0.35
+            ):
+                last_emit = now_t
+                yield {
+                    "type": "progress",
+                    "done": win_idx,
+                    "total": total_windows,
+                }
 
         merged = sorted(
             nms_detections(raw_detections),
@@ -593,14 +781,19 @@ def scan_photo_faces(
                 }
                 for idx, det in enumerate(merged)
             ]
-            return {
-                "status": "overlap_conflict",
-                "saved": False,
-                "detected_boxes": len(merged),
-                "overlap_count": len(overlap_idxs),
-                "det_thresh": threshold_used,
-                "draft_faces": draft_faces,
+            yield {
+                "type": "scan_done",
+                "stats": {
+                    "status": "overlap_conflict",
+                    "saved": False,
+                    "detected_boxes": len(merged),
+                    "overlap_count": len(overlap_idxs),
+                    "det_thresh": threshold_used,
+                    "windows": total_windows,
+                    "draft_faces": draft_faces,
+                },
             }
+            return
 
         detected_count = 0
         for det in merged:
@@ -633,15 +826,48 @@ def scan_photo_faces(
             detected_count += 1
 
         session.flush()
-        return {
-            "status": "ok",
-            "saved": True,
-            "detected_boxes": detected_count,
-            "overlap_count": 0,
-            "det_thresh": threshold_used,
+        yield {
+            "type": "scan_done",
+            "stats": {
+                "status": "ok",
+                "saved": True,
+                "detected_boxes": detected_count,
+                "overlap_count": 0,
+                "det_thresh": threshold_used,
+                "windows": total_windows,
+            },
         }
     finally:
-        rgb.close()
+        roi_rgb.close()
+
+
+def scan_photo_faces(
+    session: Session,
+    photo: Photo,
+    engine: FaceEngine,
+    *,
+    polygon: Sequence[tuple[int, int]],
+    det_thresh: float = DEFAULT_DET_THRESHOLD,
+    window_sizes: Sequence[int] | None = None,
+    tile_root: Path | None = None,
+    tile_size: int = 256,
+) -> dict:
+    """Detect faces inside polygon at det_thresh; persist directly only if all boxes are overlap-free."""
+    final_stats: dict | None = None
+    for event in iter_scan_photo_faces(
+        session,
+        photo,
+        engine,
+        polygon=polygon,
+        det_thresh=det_thresh,
+        window_sizes=window_sizes,
+        tile_root=tile_root,
+        tile_size=tile_size,
+    ):
+        if event.get("type") == "scan_done":
+            final_stats = event["stats"]
+    assert final_stats is not None
+    return final_stats
 
 
 def save_resolved_draft_faces(

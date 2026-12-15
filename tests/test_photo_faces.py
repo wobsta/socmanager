@@ -75,7 +75,7 @@ class SyntheticThresholdFaceEngine:
         return pack_embedding(vec)
 
 
-def test_multiscale_native_640_windows_polygon_pruning_and_nms():
+def test_multiscale_native_640_windows_polygon_pruning_and_nms(tmp_path: Path):
     # Small partial-choir ROI -> single whole-ROI pass
     small_wins = plan_detection_windows((100, 50, 580, 420))
     assert small_wins == [(100, 50, 580, 420)]
@@ -109,6 +109,66 @@ def test_multiscale_native_640_windows_polygon_pruning_and_nms():
     assert not boxes_overlap((10, 10, 20, 20), (30, 10, 20, 20))
     assert boxes_overlap((10, 10, 21, 20), (30, 10, 20, 20))
     assert find_overlapping_indices([(10, 10, 25, 25), (30, 20, 25, 25), (100, 10, 20, 20)]) == {0, 1}
+
+    # Adaptive window scaling keeps (1280, 640) up to 6400px and scales smoothly on 17693x4958 panoramas
+    from socmanager.helpers.faces import choose_window_sizes
+
+    assert choose_window_sizes((0, 0, 6400, 4200)) == (1280, 640)
+    assert choose_window_sizes((0, 0, 17693, 4958)) == (3584, 1792)
+    giant_wins = plan_detection_windows((0, 0, 17693, 4958))
+    assert len(giant_wins) <= 75
+    giant_half_choir = plan_detection_windows((0, 1200, 17693, 2400))
+    assert len(giant_half_choir) <= 40
+
+    # Pyramid ROI loader selects downsampled zoom level z < max_z when finest window >= 1280px
+    from socmanager.helpers.faces import _load_detection_roi_image
+    from socmanager.helpers.photos import compute_max_zoom, level_grid_shape
+
+    fake_hash = "ab" * 16
+    tile_root = tmp_path / "tiles"
+    (tile_root / fake_hash / "0").mkdir(parents=True)
+    Image.new("RGB", (256, 64), (80, 90, 100)).save(
+        tile_root / fake_hash / "0" / "0_0.jpg", "JPEG"
+    )
+    max_z = compute_max_zoom(8192, 2048, 256)  # max_z = 5, z=4 is 4096x1024 (step=2)
+    cols4, rows4 = level_grid_shape(8192, 2048, max_z - 1, max_z, 256)
+    z4_dir = tile_root / fake_hash / str(max_z - 1)
+    z4_dir.mkdir(parents=True)
+    for ty in range(rows4):
+        for tx in range(cols4):
+            Image.new("RGB", (256, 256), (90, 100, 110)).save(
+                z4_dir / f"{tx}_{ty}.jpg", "JPEG"
+            )
+    dummy_photo = Photo(
+        name="pano.jpg",
+        hash=fake_hash,
+        tag_id=1,
+        width=8192,
+        height=2048,
+        size=1000,
+        thumbwidth=150,
+        thumbheight=38,
+        thumbsize=500,
+        midwidth=750,
+        midheight=188,
+        midsize=2000,
+        allow_labels=False,
+    )
+    pano_roi = (1024, 256, 6144, 1536)
+    # 8192px wide full-choir windows -> choose_window_sizes((0, 0, 8192, 2048)) = (1664, 832);
+    # with explicit 1600px windows (>= 2*640), _load_detection_roi_image uses z = max_z - 1 (sx = 0.5)!
+    big_wins = plan_detection_windows(pano_roi, window_sizes=(3200, 1600))
+    loaded = _load_detection_roi_image(
+        dummy_photo, None, pano_roi, big_wins, tile_root=tile_root
+    )
+    assert loaded is not None
+    roi_img, lx0, ly0, sx, sy = loaded
+    try:
+        assert sx == 0.5 and sy == 0.5
+        assert lx0 == 512 and ly0 == 128
+        assert roi_img.size == (3072, 768)
+    finally:
+        roi_img.close()
 
 
 def test_ephemeral_chorbereich_threshold_tuning_cleanup_and_inplace_nav(
@@ -1341,4 +1401,37 @@ def test_admin_photo_navigation_skip_participants_and_tile_key_cache(
         eng_b = get_default_face_engine()
         assert eng_a is eng_b
         assert eng_a._rec_sess is None
+
+    # Verify NDJSON streaming progress response on detect-photo.json (prevents Nginx HTTP 504 timeouts)
+    import json as json_mod
+
+    stream_engine = SyntheticThresholdFaceEngine()
+    app.extensions["face_engine"] = stream_engine
+    tilted_poly = [[10, 15], [1400, 40], [1380, 325], [0, 305]]
+    r_stream = client.post(
+        "/member/admin/photos/nachtliedperi/detect-photo.json",
+        json={
+            "photo_name": "01_chor_gesamt.jpg",
+            "polygon": tilted_poly,
+            "threshold": 0.55,
+            "stream": True,
+        },
+    )
+    assert r_stream.status_code == 200
+    assert "application/x-ndjson" in (r_stream.headers.get("Content-Type") or "")
+    assert r_stream.headers.get("X-Accel-Buffering") == "no"
+    lines = [
+        json_mod.loads(ln)
+        for ln in r_stream.get_data(as_text=True).splitlines()
+        if ln.strip()
+    ]
+    progress_events = [ev for ev in lines if ev.get("type") == "progress"]
+    result_events = [ev for ev in lines if ev.get("type") == "result"]
+    assert len(progress_events) >= 2
+    assert progress_events[0]["done"] == 0
+    assert progress_events[-1]["done"] == progress_events[-1]["total"]
+    assert len(result_events) == 1
+    assert result_events[0]["ok"] is True
+    assert result_events[0]["saved"] is True
+    assert [f["left"] for f in result_events[0]["faces"]] == [220, 680]
 

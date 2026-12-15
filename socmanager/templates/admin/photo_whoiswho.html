@@ -298,6 +298,91 @@
     });
   }
 
+  function postNdjsonStream(url, payload, onProgress) {
+    showError("");
+    var bodyPayload = Object.assign({}, payload, { stream: true });
+    return fetch(url, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        "Accept": "application/x-ndjson, application/json",
+        "X-CSRFToken": csrfToken
+      },
+      credentials: "same-origin",
+      body: JSON.stringify(bodyPayload)
+    }).then(function (resp) {
+      var ctype = (resp.headers.get("Content-Type") || "").toLowerCase();
+      if (!resp.ok) {
+        return resp.json().catch(function () { return {}; }).then(function (data) {
+          throw new Error(data.error || ("Aktion fehlgeschlagen (HTTP " + resp.status + ")."));
+        });
+      }
+      if (ctype.indexOf("application/x-ndjson") === -1) {
+        return resp.json().then(function (data) {
+          if (data.ok === false) {
+            throw new Error(data.error || "Aktion fehlgeschlagen.");
+          }
+          return data;
+        });
+      }
+      if (!resp.body || !resp.body.getReader) {
+        return resp.text().then(function (txt) {
+          var finalObj = null;
+          txt.split("\n").forEach(function (line) {
+            var s = line.trim();
+            if (!s) return;
+            var obj = JSON.parse(s);
+            if (obj.type === "progress" && onProgress) onProgress(obj);
+            if (obj.type === "result") finalObj = obj;
+          });
+          if (!finalObj || finalObj.ok === false) {
+            throw new Error((finalObj && finalObj.error) || "Erkennung fehlgeschlagen.");
+          }
+          return finalObj;
+        });
+      }
+
+      var reader = resp.body.getReader();
+      var decoder = new TextDecoder();
+      var buffer = "";
+      var finalResult = null;
+
+      function processLine(rawLine) {
+        var trimmed = rawLine.trim();
+        if (!trimmed) return;
+        var msg = JSON.parse(trimmed);
+        if (msg.type === "progress" && onProgress) {
+          onProgress(msg);
+        } else if (msg.type === "result") {
+          finalResult = msg;
+        }
+      }
+
+      function pump() {
+        return reader.read().then(function (chunk) {
+          if (chunk.done) {
+            buffer += decoder.decode();
+            if (buffer.trim()) {
+              processLine(buffer);
+            }
+            if (!finalResult || finalResult.ok === false) {
+              throw new Error((finalResult && finalResult.error) || "Erkennung abgebrochen.");
+            }
+            return finalResult;
+          }
+          buffer += decoder.decode(chunk.value, { stream: true });
+          var lines = buffer.split("\n");
+          buffer = lines.pop();
+          for (var i = 0; i < lines.length; i++) {
+            processLine(lines[i]);
+          }
+          return pump();
+        });
+      }
+      return pump();
+    });
+  }
+
   function pxToLatLng(px, py) {
     return map.unproject([px, py], maxZ);
   }
@@ -927,10 +1012,14 @@
       if (detectBtnLabel) detectBtnLabel.textContent = "Rechne";
       canvas.style.cursor = "progress";
 
-      postJson(cfg.urls.detectPhoto, {
+      postNdjsonStream(cfg.urls.detectPhoto, {
         photo_name: cfg.name,
         polygon: roiPolygon,
         threshold: preferredThresh
+      }, function (prog) {
+        if (detectBtnLabel && prog.total > 1) {
+          detectBtnLabel.textContent = "Rechne " + prog.done + "/" + prog.total;
+        }
       }).then(function (res) {
         selectedFaceId = null;
         lastUsedThresh = preferredThresh;
