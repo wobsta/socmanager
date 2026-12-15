@@ -366,6 +366,9 @@ def test_ephemeral_chorbereich_threshold_tuning_cleanup_and_inplace_nav(
     assert "Gesichtsbereiche (" in single_html
     assert "Alle löschen" in single_html
     assert 'id="detect-spinner"' in single_html
+    assert 'id="save-spinner"' in single_html
+    assert "recomputeAndPatchOverlapStyles" in single_html
+    assert "beforeunload" in single_html
     assert "Alle vorhandenen Gesichtsbereiche auf diesem Foto werden gelöscht. Fortfahren?" in single_html
 
     r_next_json = client.get(

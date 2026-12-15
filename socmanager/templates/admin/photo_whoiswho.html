@@ -79,8 +79,13 @@
       </div>
       <button type="button"
               id="btn-save-draft"
-              class="btn btn-sm btn-success py-0 px-2 d-none">
-        Speichern
+              class="btn btn-sm btn-success py-0 px-2 d-none d-inline-flex align-items-center gap-1">
+        <span id="save-spinner"
+              class="spinner-border spinner-border-sm d-none"
+              style="width: 0.78rem; height: 0.78rem; border-width: 0.14em;"
+              role="status"
+              aria-hidden="true"></span>
+        <span id="save-btn-label">Speichern</span>
       </button>
       <button type="button"
               id="btn-draw-manual"
@@ -241,6 +246,8 @@
   var detectSpinner = document.getElementById("detect-spinner");
   var detectBtnLabel = document.getElementById("detect-btn-label");
   var btnSaveDraft = document.getElementById("btn-save-draft");
+  var saveSpinner = document.getElementById("save-spinner");
+  var saveBtnLabel = document.getElementById("save-btn-label");
   var btnDrawManual = document.getElementById("btn-draw-manual");
   var btnMatchAlbum = document.getElementById("btn-match-album");
   var btnClearFaces = document.getElementById("btn-clear-faces");
@@ -644,17 +651,29 @@
   }
 
   function selectFace(faceId) {
+    var prevId = selectedFaceId;
+    if (prevId === faceId) {
+      syncFaceInspector();
+      return;
+    }
     selectedFaceId = faceId;
-    if (Array.isArray(cfg.faces)) {
-      cfg.faces.forEach(function (f) {
-        var rect = faceLayersById[f.id];
-        if (rect) {
-          rect.setStyle(faceStyle(f, f.id === selectedFaceId));
-          if (f.id === selectedFaceId && rect.bringToFront) {
-            rect.bringToFront();
-          }
+    var faces = Array.isArray(cfg.faces) ? cfg.faces : [];
+    if (prevId !== null) {
+      var prevFace = faces.find(function (f) { return f.id === prevId; });
+      var prevRect = faceLayersById[prevId];
+      if (prevFace && prevRect) {
+        prevRect.setStyle(faceStyle(prevFace, false));
+      }
+    }
+    if (selectedFaceId !== null) {
+      var curFace = faces.find(function (f) { return f.id === selectedFaceId; });
+      var curRect = faceLayersById[selectedFaceId];
+      if (curFace && curRect) {
+        curRect.setStyle(faceStyle(curFace, true));
+        if (curRect.bringToFront) {
+          curRect.bringToFront();
         }
-      });
+      }
     }
     syncFaceInspector();
   }
@@ -701,55 +720,79 @@
     });
   }
 
+  function buildFaceTooltipText(f) {
+    var statusLabel = "";
+    if (f.discarded) {
+      statusLabel = "Verworfen \u00b7 ";
+    } else if (f.confirmed_by_id && f.member_name) {
+      statusLabel = f.member_name + (f.confirmed_by_id === f.member_id
+        ? " (selbst bestätigt) \u00b7 "
+        : (" (bestätigt von " + (f.confirmed_by_name || "#" + f.confirmed_by_id) + ") \u00b7 "));
+    } else if (f.member_id && f.member_name) {
+      statusLabel = f.member_name + " (auto"
+        + (f.match_score !== null && f.match_score !== undefined ? " " + f.match_score.toFixed(2) : "")
+        + ") \u00b7 ";
+    }
+    return (f.overlaps ? "ÜBERLAPPUNG \u00b7 " : "")
+      + statusLabel
+      + (f.det_score === null
+        ? "Manuell"
+        : ("Score " + f.det_score.toFixed(2)))
+      + " \u00b7 " + f.width + "\u00d7" + f.height + "\u00a0px";
+  }
+
+  function addSingleFaceLayer(f) {
+    var sw = pxToLatLng(f.left, f.top + f.height);
+    var ne = pxToLatLng(f.left + f.width, f.top);
+    var rect = L.rectangle(
+      L.latLngBounds(sw, ne),
+      faceStyle(f, f.id === selectedFaceId)
+    );
+    rect.bindTooltip(buildFaceTooltipText(f), {
+      direction: "top",
+      sticky: false,
+      className: "soc-whoiswho-tooltip"
+    });
+    rect.on("click", function (ev) {
+      if (isDrawingManual) return;
+      L.DomEvent.stopPropagation(ev);
+      selectFace(selectedFaceId === f.id ? null : f.id);
+    });
+    faceLayersById[f.id] = rect;
+    facesGroup.addLayer(rect);
+    return rect;
+  }
+
   function renderFacesOverlay() {
     facesGroup.clearLayers();
     faceLayersById = {};
     var faces = Array.isArray(cfg.faces) ? cfg.faces : [];
-
-    faces.forEach(function (f) {
-      var sw = pxToLatLng(f.left, f.top + f.height);
-      var ne = pxToLatLng(f.left + f.width, f.top);
-      var rect = L.rectangle(
-        L.latLngBounds(sw, ne),
-        faceStyle(f, f.id === selectedFaceId)
-      );
-      var statusLabel = "";
-      if (f.discarded) {
-        statusLabel = "Verworfen \u00b7 ";
-      } else if (f.confirmed_by_id && f.member_name) {
-        statusLabel = f.member_name + (f.confirmed_by_id === f.member_id
-          ? " (selbst bestätigt) \u00b7 "
-          : (" (bestätigt von " + (f.confirmed_by_name || "#" + f.confirmed_by_id) + ") \u00b7 "));
-      } else if (f.member_id && f.member_name) {
-        statusLabel = f.member_name + " (auto"
-          + (f.match_score !== null && f.match_score !== undefined ? " " + f.match_score.toFixed(2) : "")
-          + ") \u00b7 ";
-      }
-      var tip = (f.overlaps ? "ÜBERLAPPUNG \u00b7 " : "")
-        + statusLabel
-        + (f.det_score === null
-          ? "Manuell"
-          : ("Score " + f.det_score.toFixed(2)))
-        + " \u00b7 " + f.width + "\u00d7" + f.height + "\u00a0px";
-      rect.bindTooltip(tip, {
-        direction: "top",
-        sticky: false,
-        className: "soc-whoiswho-tooltip"
-      });
-      rect.on("click", function (ev) {
-        if (isDrawingManual) return;
-        L.DomEvent.stopPropagation(ev);
-        selectFace(selectedFaceId === f.id ? null : f.id);
-      });
-      faceLayersById[f.id] = rect;
-      facesGroup.addLayer(rect);
-    });
+    faces.forEach(addSingleFaceLayer);
   }
 
-  function syncControlsUi() {
+  function recomputeAndPatchOverlapStyles() {
+    var faces = Array.isArray(cfg.faces) ? cfg.faces : [];
+    var prevOverlapById = {};
+    faces.forEach(function (f) { prevOverlapById[f.id] = !!f.overlaps; });
+    var overlapCount = recomputeOverlaps();
+    faces.forEach(function (f) {
+      if (prevOverlapById[f.id] !== !!f.overlaps) {
+        var rect = faceLayersById[f.id];
+        if (rect) {
+          rect.setStyle(faceStyle(f, f.id === selectedFaceId));
+          rect.setTooltipContent(buildFaceTooltipText(f));
+        }
+      }
+    });
+    return overlapCount;
+  }
+
+  function syncControlsUi(precomputedOverlapCount) {
     var hasRoi = Array.isArray(roiPolygon) && roiPolygon.length >= 3;
     var boxCount = Array.isArray(cfg.faces) ? cfg.faces.length : 0;
-    var overlapCount = recomputeOverlaps();
+    var overlapCount = (typeof precomputedOverlapCount === "number")
+      ? precomputedOverlapCount
+      : recomputeOverlaps();
 
     if (btnRoiEnable) {
       btnRoiEnable.classList.toggle("d-none", hasRoi);
@@ -871,10 +914,10 @@
     }
 
     updateZoomIndicator();
-    recomputeOverlaps();
+    var ovCnt = recomputeOverlaps();
     renderRoiOverlay();
     renderFacesOverlay();
-    syncControlsUi();
+    syncControlsUi(ovCnt);
 
     if (metaIdx) metaIdx.textContent = String(cfg.photoIndex);
     if (metaTotal) metaTotal.textContent = String(cfg.totalPhotos);
@@ -1025,9 +1068,9 @@
         lastUsedThresh = preferredThresh;
         isDraftUnsaved = res.saved === false;
         cfg.faces = res.faces;
-        recomputeOverlaps();
+        var ovCnt = recomputeOverlaps();
         renderFacesOverlay();
-        syncControlsUi();
+        syncControlsUi(ovCnt);
         if (!isDraftUnsaved) {
           pushHistorySnapshot();
         }
@@ -1054,6 +1097,9 @@
         return;
       }
       btnSaveDraft.disabled = true;
+      if (saveSpinner) saveSpinner.classList.remove("d-none");
+      if (saveBtnLabel) saveBtnLabel.textContent = "Speichere";
+      canvas.style.cursor = "progress";
       postJson(cfg.urls.saveFaces, {
         photo_name: cfg.name,
         faces: cfg.faces
@@ -1061,13 +1107,17 @@
         isDraftUnsaved = false;
         selectedFaceId = null;
         cfg.faces = res.faces;
-        recomputeOverlaps();
+        var ovCnt = recomputeOverlaps();
         renderFacesOverlay();
-        syncControlsUi();
+        syncControlsUi(ovCnt);
         pushHistorySnapshot();
       }).catch(function (err) {
         showError(err.message);
         syncControlsUi();
+      }).finally(function () {
+        if (saveSpinner) saveSpinner.classList.add("d-none");
+        if (saveBtnLabel) saveBtnLabel.textContent = "Speichern";
+        canvas.style.cursor = "";
       });
     });
   }
@@ -1217,7 +1267,7 @@
 
     if (isDraftUnsaved) {
       var tempId = --nextDraftTempId;
-      cfg.faces.push({
+      var newDraftFace = {
         id: tempId,
         left: x0,
         top: y0,
@@ -1227,11 +1277,17 @@
         landmarks: null,
         draft: true,
         overlaps: false
-      });
+      };
+      cfg.faces.push(newDraftFace);
+      var prevSel = selectedFaceId;
       selectedFaceId = tempId;
-      recomputeOverlaps();
-      renderFacesOverlay();
-      syncControlsUi();
+      if (prevSel !== null && faceLayersById[prevSel]) {
+        var prevFaceObj = cfg.faces.find(function (f) { return f.id === prevSel; });
+        if (prevFaceObj) faceLayersById[prevSel].setStyle(faceStyle(prevFaceObj, false));
+      }
+      addSingleFaceLayer(newDraftFace);
+      var ovCnt = recomputeAndPatchOverlapStyles();
+      syncControlsUi(ovCnt);
       return;
     }
 
@@ -1257,20 +1313,24 @@
     if (selectedFaceId === null) return;
     var targetId = selectedFaceId;
     if (isDraftUnsaved || targetId < 0) {
+      var deadLayer = faceLayersById[targetId];
+      if (deadLayer) {
+        facesGroup.removeLayer(deadLayer);
+        delete faceLayersById[targetId];
+      }
       cfg.faces = (cfg.faces || []).filter(function (f) { return f.id !== targetId; });
       selectedFaceId = null;
-      recomputeOverlaps();
-      renderFacesOverlay();
-      syncControlsUi();
+      var ovCnt = recomputeAndPatchOverlapStyles();
+      syncControlsUi(ovCnt);
       return;
     }
     var delUrl = cfg.urls.deleteFaceTemplate.replace("{id}", String(targetId));
     postJson(delUrl, {}).then(function (res) {
       selectedFaceId = null;
       cfg.faces = res.faces;
-      recomputeOverlaps();
+      var ovCnt = recomputeOverlaps();
       renderFacesOverlay();
-      syncControlsUi();
+      syncControlsUi(ovCnt);
       pushHistorySnapshot();
     }).catch(function (err) {
       showError(err.message);
@@ -1293,11 +1353,20 @@
   });
 
   var navSeq = 0;
-  function navigateInPlace(targetUrl) {
+  function confirmDiscardUnsavedDraft() {
+    if (!isDraftUnsaved) return true;
+    return window.confirm("Ungespeicherte Gesichtsbereiche verwerfen und zum anderen Foto wechseln?");
+  }
+
+  function navigateInPlace(targetUrl, triggerEl) {
     if (!targetUrl || targetUrl === "#") return;
-    if (isDraftUnsaved && !window.confirm("Ungespeicherte Gesichtsbereiche verwerfen und zum anderen Foto wechseln?")) {
+    if (!confirmDiscardUnsavedDraft()) {
+      if (triggerEl && typeof triggerEl.blur === "function") {
+        triggerEl.blur();
+      }
       return;
     }
+    isDraftUnsaved = false;
     var mySeq = ++navSeq;
     var sep = targetUrl.indexOf("?") >= 0 ? "&" : "?";
     var extra = (Array.isArray(cfg.participants) && cfg.participants.length > 0)
@@ -1330,8 +1399,27 @@
         return;
       }
       ev.preventDefault();
-      navigateInPlace(href);
+      navigateInPlace(href, navBtn);
     });
+  });
+
+  var btnBackAlbum = document.getElementById("adm-btn-back-album");
+  if (btnBackAlbum) {
+    btnBackAlbum.addEventListener("click", function (ev) {
+      if (!isDraftUnsaved) return;
+      if (!window.confirm("Ungespeicherte Gesichtsbereiche verwerfen und das Foto verlassen?")) {
+        ev.preventDefault();
+        btnBackAlbum.blur();
+        return;
+      }
+      isDraftUnsaved = false;
+    });
+  }
+
+  window.addEventListener("beforeunload", function (ev) {
+    if (!isDraftUnsaved) return;
+    ev.preventDefault();
+    ev.returnValue = "";
   });
 
   window.addEventListener("popstate", function (ev) {
