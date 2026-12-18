@@ -80,9 +80,13 @@ body {
 
 .soc-banner {
   position: relative;
+  z-index: 30;
   background-color: #141414;
-  overflow: hidden;
   box-shadow: 4px 4px 12px rgba(0, 0, 0, 0.16);
+}
+
+html.soc-nobanner .soc-banner {
+  display: none;
 }
 
 .soc-banner-viewport {
@@ -104,15 +108,24 @@ body {
   height: auto;
 }
 
-/* Grey box button at the top-right corner of the choir image */
-.soc-fullscreen-btn {
+/* View switcher button (top-right of choir image, or right of Mitglieder when banner is hidden) */
+.soc-view-switcher {
+  position: relative;
   display: inline-flex;
   align-items: center;
-  justify-content: center;
+}
+
+.soc-view-switcher-banner {
   position: absolute;
   top: 0.5rem;
   right: 0.5rem;
   z-index: 20;
+}
+
+.soc-fullscreen-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
   width: 2.15rem;
   height: 1.95rem;
   padding: 0;
@@ -121,6 +134,9 @@ body {
   background: linear-gradient(to bottom, #f1f3f6 0%, #d7dce4 100%);
   color: #1f2937;
   cursor: pointer;
+  user-select: none;
+  -webkit-user-select: none;
+  touch-action: manipulation;
   box-shadow: 0 2px 6px rgba(0, 0, 0, 0.45);
   transition: background 0.15s ease, color 0.15s ease, border-color 0.15s ease;
 }
@@ -133,16 +149,108 @@ body {
   outline: none;
 }
 
-html:not(.soc-fullscreen) .soc-fullscreen-btn .icon-compress {
+.soc-fullscreen-btn[aria-expanded="true"] {
+  border-color: var(--soc-blue);
+  box-shadow: 0 0 0 2px rgba(30, 57, 143, 0.35);
+}
+
+/* Reverse icon shown on the single toggle button */
+.soc-view-trigger svg {
   display: none;
 }
 
-html.soc-fullscreen .soc-fullscreen-btn .icon-expand {
-  display: none;
+html:not(.soc-fullscreen):not(.soc-nobanner) .soc-view-trigger .icon-full-banner,
+html.soc-fullscreen:not(.soc-nobanner) .soc-view-trigger .icon-framed-banner,
+html:not(.soc-fullscreen).soc-nobanner .soc-view-trigger .icon-full-nobanner,
+html.soc-fullscreen.soc-nobanner .soc-view-trigger .icon-framed-nobanner {
+  display: block;
+}
+
+/* Long-press 4-icon chooser popup */
+.soc-view-menu {
+  position: absolute;
+  top: calc(100% + 0.32rem);
+  right: 0;
+  z-index: 1080;
+  display: inline-flex;
+  align-items: center;
+  gap: 0.3rem;
+  padding: 0.32rem;
+  background: #ffffff;
+  border: 1.5px solid var(--soc-blue);
+  border-radius: 7px;
+  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.28);
+}
+
+.soc-view-option {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 2.15rem;
+  height: 1.95rem;
+  padding: 0;
+  border: 1px solid #9aa4b2;
+  border-radius: 5px;
+  background: linear-gradient(to bottom, #f1f3f6 0%, #d7dce4 100%);
+  color: #1f2937;
+  cursor: pointer;
+  transition: background 0.12s ease, color 0.12s ease, border-color 0.12s ease;
+}
+
+.soc-view-option:hover,
+.soc-view-option:focus-visible {
+  background: linear-gradient(to bottom, #ffffff 0%, #e4eaf5 100%);
+  border-color: var(--soc-gold);
+  color: var(--soc-blue);
+  outline: none;
+}
+
+/* Active layout mode: SOC blue background with inverse white icon */
+html:not(.soc-fullscreen):not(.soc-nobanner) .soc-view-option[data-view-mode="framed-banner"],
+html.soc-fullscreen:not(.soc-nobanner) .soc-view-option[data-view-mode="full-banner"],
+html:not(.soc-fullscreen).soc-nobanner .soc-view-option[data-view-mode="framed-nobanner"],
+html.soc-fullscreen.soc-nobanner .soc-view-option[data-view-mode="full-nobanner"] {
+  background: linear-gradient(to bottom, #2545a8 0%, #1a327e 100%);
+  border-color: #142663;
+  color: #ffffff;
+}
+
+html:not(.soc-fullscreen):not(.soc-nobanner) .soc-view-option[data-view-mode="framed-banner"]:hover,
+html.soc-fullscreen:not(.soc-nobanner) .soc-view-option[data-view-mode="full-banner"]:hover,
+html:not(.soc-fullscreen).soc-nobanner .soc-view-option[data-view-mode="framed-nobanner"]:hover,
+html.soc-fullscreen.soc-nobanner .soc-view-option[data-view-mode="full-nobanner"]:hover {
+  background: linear-gradient(to bottom, #2e54c8 0%, #203c96 100%);
+  border-color: var(--soc-gold-light);
+  color: #ffffff;
+}
+
+/* Navbar slot right of Mitglieder when choir banner is hidden */
+html:not(.soc-nobanner) .soc-nav-view-slot {
+  display: none !important;
+}
+
+.soc-nav-view-slot {
+  display: inline-flex;
+  align-items: center;
+  padding: 0.25rem 0.45rem;
+}
+
+.soc-nav-view-slot .soc-fullscreen-btn {
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.14);
+}
+
+@media (min-width: 992px) {
+  .soc-nav-view-slot {
+    align-self: stretch;
+    padding: 0 0.42rem;
+    border-left: 1px solid rgba(30, 57, 143, 0.22);
+  }
 }
 
 /* Navigation bar with framing & warm gold accent */
 .soc-navbar {
+  position: relative;
+  z-index: 25;
   background: linear-gradient(to bottom, #f0f2f6 0%, #dcdfe6 100%);
   border-top: 2px solid var(--soc-blue);
   border-bottom: 2.5px solid var(--soc-gold);

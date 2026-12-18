@@ -360,3 +360,19 @@ def test_navigation_bars_and_immediate_logout_menu_clearing(make_app, soc_world:
     assert "Stefan Testadmin" not in logout_html
     assert 'id="socMemberNav"' not in logout_html
     assert 'id="socAdminNav"' not in logout_html
+
+
+def test_four_mode_view_switcher_and_nobanner_navbar_slot(make_app, soc_world: dict):
+    app = make_app(ADMIN_ONLY_LOGIN=False)
+    c = app.test_client()
+
+    html = c.get("/index.html").get_data(as_text=True)
+    assert 'sessionStorage.getItem("soc_fullscreen")' in html
+    assert 'sessionStorage.getItem("soc_nobanner")' in html
+    assert "soc-view-switcher-banner" in html
+    assert "soc-view-switcher-nav" in html
+    assert "soc-nav-view-slot ms-auto ms-lg-0 order-lg-last" in html
+    for mode in ("full-banner", "framed-banner", "full-nobanner", "framed-nobanner"):
+        assert f'data-view-mode="{mode}"' in html
+        assert f'class="icon-{mode}"' in html
+

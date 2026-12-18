@@ -1,4 +1,72 @@
 <!DOCTYPE html>
+{% macro render_view_icon(mode) -%}
+  {%- if mode == "full-banner" -%}
+    <svg class="icon-full-banner" width="16" height="16" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true">
+      <path d="M1.5 1a.5.5 0 0 0-.5.5v4a.5.5 0 0 1-1 0v-4A1.5 1.5 0 0 1 1.5 0h4a.5.5 0 0 1 0 1h-4zM10 .5a.5.5 0 0 1 .5-.5h4A1.5 1.5 0 0 1 16 1.5v4a.5.5 0 0 1-1 0v-4a.5.5 0 0 0-.5-.5h-4a.5.5 0 0 1-.5-.5zM.5 10a.5.5 0 0 1 .5.5v4a.5.5 0 0 0 .5.5h4a.5.5 0 0 1 0 1h-4A1.5 1.5 0 0 1 0 14.5v-4a.5.5 0 0 1 .5-.5zm15 0a.5.5 0 0 1 .5.5v4a1.5 1.5 0 0 1-1.5 1.5h-4a.5.5 0 0 1 0-1h4a.5.5 0 0 0 .5-.5v-4a.5.5 0 0 1 .5-.5z"/>
+    </svg>
+  {%- elif mode == "framed-banner" -%}
+    <svg class="icon-framed-banner" width="16" height="16" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true">
+      <path d="M5.5 0a.5.5 0 0 1 .5.5v4A1.5 1.5 0 0 1 4.5 6h-4a.5.5 0 0 1 0-1h4a.5.5 0 0 0 .5-.5v-4a.5.5 0 0 1 .5-.5zm5 0a.5.5 0 0 1 .5.5v4a.5.5 0 0 0 .5.5h4a.5.5 0 0 1 0 1h-4A1.5 1.5 0 0 1 10 4.5v-4a.5.5 0 0 1 .5-.5zM0 10.5a.5.5 0 0 1 .5-.5h4A1.5 1.5 0 0 1 6 11.5v4a.5.5 0 0 1-1 0v-4a.5.5 0 0 0-.5-.5h-4a.5.5 0 0 1-.5-.5zm10 1a1.5 1.5 0 0 1 1.5-1.5h4a.5.5 0 0 1 0 1h-4a.5.5 0 0 0-.5.5v4a.5.5 0 0 1-1 0v-4z"/>
+    </svg>
+  {%- elif mode == "full-nobanner" -%}
+    <svg class="icon-full-nobanner" width="16" height="16" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true">
+      <path d="M1.5 1a.5.5 0 0 0-.5.5v4a.5.5 0 0 1-1 0v-4A1.5 1.5 0 0 1 1.5 0h13A1.5 1.5 0 0 1 16 1.5v4a.5.5 0 0 1-1 0v-4a.5.5 0 0 0-.5-.5h-13zM.5 10a.5.5 0 0 1 .5.5v4a.5.5 0 0 0 .5.5h4a.5.5 0 0 1 0 1h-4A1.5 1.5 0 0 1 0 14.5v-4a.5.5 0 0 1 .5-.5zm15 0a.5.5 0 0 1 .5.5v4a1.5 1.5 0 0 1-1.5 1.5h-4a.5.5 0 0 1 0-1h4a.5.5 0 0 0 .5-.5v-4a.5.5 0 0 1 .5-.5z"/>
+    </svg>
+  {%- elif mode == "framed-nobanner" -%}
+    <svg class="icon-framed-nobanner" width="16" height="16" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true">
+      <path d="M.5 5h15a.5.5 0 0 1 0 1h-15a.5.5 0 0 1 0-1zM0 10.5a.5.5 0 0 1 .5-.5h4A1.5 1.5 0 0 1 6 11.5v4a.5.5 0 0 1-1 0v-4a.5.5 0 0 0-.5-.5h-4a.5.5 0 0 1-.5-.5zm10 1a1.5 1.5 0 0 1 1.5-1.5h4a.5.5 0 0 1 0 1h-4a.5.5 0 0 0-.5.5v4a.5.5 0 0 1-1 0v-4z"/>
+    </svg>
+  {%- endif -%}
+{%- endmacro %}
+{% macro render_view_switcher(slot_class) -%}
+<div class="soc-view-switcher {{ slot_class }}">
+  <button type="button"
+          class="soc-fullscreen-btn soc-view-trigger"
+          title="Ansicht wechseln (gedrückt halten für Auswahl)"
+          aria-label="Ansicht wechseln (gedrückt halten für Auswahl)"
+          aria-haspopup="true"
+          aria-expanded="false">
+    {{ render_view_icon("full-banner") }}
+    {{ render_view_icon("framed-banner") }}
+    {{ render_view_icon("full-nobanner") }}
+    {{ render_view_icon("framed-nobanner") }}
+  </button>
+  <div class="soc-view-menu d-none" role="menu" aria-label="Seitenansicht wählen">
+    <button type="button"
+            class="soc-view-option"
+            role="menuitemradio"
+            data-view-mode="full-banner"
+            title="Vollbild mit Chorbild"
+            aria-label="Vollbild mit Chorbild">
+      {{ render_view_icon("full-banner") }}
+    </button>
+    <button type="button"
+            class="soc-view-option"
+            role="menuitemradio"
+            data-view-mode="framed-banner"
+            title="SOC-Rahmen mit Chorbild"
+            aria-label="SOC-Rahmen mit Chorbild">
+      {{ render_view_icon("framed-banner") }}
+    </button>
+    <button type="button"
+            class="soc-view-option"
+            role="menuitemradio"
+            data-view-mode="full-nobanner"
+            title="Vollbild ohne Chorbild"
+            aria-label="Vollbild ohne Chorbild">
+      {{ render_view_icon("full-nobanner") }}
+    </button>
+    <button type="button"
+            class="soc-view-option"
+            role="menuitemradio"
+            data-view-mode="framed-nobanner"
+            title="SOC-Rahmen ohne Chorbild"
+            aria-label="SOC-Rahmen ohne Chorbild">
+      {{ render_view_icon("framed-nobanner") }}
+    </button>
+  </div>
+</div>
+{%- endmacro %}
 <html lang="de">
 <head>
   <meta charset="utf-8">
@@ -8,6 +76,9 @@
     try {
       if (sessionStorage.getItem("soc_fullscreen") === "1") {
         document.documentElement.classList.add("soc-fullscreen");
+      }
+      if (sessionStorage.getItem("soc_nobanner") === "1") {
+        document.documentElement.classList.add("soc-nobanner");
       }
     } catch (e) {}
   </script>
@@ -30,18 +101,7 @@
              draggable="false"
              alt="Schwäbischer Oratorienchor">
       </div>
-      <button type="button"
-              id="soc-fullscreen-toggle"
-              class="soc-fullscreen-btn"
-              title="Rahmen ein-/ausblenden"
-              aria-label="Rahmen ein-/ausblenden">
-        <svg class="icon-expand" width="16" height="16" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true">
-          <path d="M1.5 1a.5.5 0 0 0-.5.5v4a.5.5 0 0 1-1 0v-4A1.5 1.5 0 0 1 1.5 0h4a.5.5 0 0 1 0 1h-4zM10 .5a.5.5 0 0 1 .5-.5h4A1.5 1.5 0 0 1 16 1.5v4a.5.5 0 0 1-1 0v-4a.5.5 0 0 0-.5-.5h-4a.5.5 0 0 1-.5-.5zM.5 10a.5.5 0 0 1 .5.5v4a.5.5 0 0 0 .5.5h4a.5.5 0 0 1 0 1h-4A1.5 1.5 0 0 1 0 14.5v-4a.5.5 0 0 1 .5-.5zm15 0a.5.5 0 0 1 .5.5v4a1.5 1.5 0 0 1-1.5 1.5h-4a.5.5 0 0 1 0-1h4a.5.5 0 0 0 .5-.5v-4a.5.5 0 0 1 .5-.5z"/>
-        </svg>
-        <svg class="icon-compress" width="16" height="16" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true">
-          <path d="M5.5 0a.5.5 0 0 1 .5.5v4A1.5 1.5 0 0 1 4.5 6h-4a.5.5 0 0 1 0-1h4a.5.5 0 0 0 .5-.5v-4a.5.5 0 0 1 .5-.5zm5 0a.5.5 0 0 1 .5.5v4a.5.5 0 0 0 .5.5h4a.5.5 0 0 1 0 1h-4A1.5 1.5 0 0 1 10 4.5v-4a.5.5 0 0 1 .5-.5zM0 10.5a.5.5 0 0 1 .5-.5h4A1.5 1.5 0 0 1 6 11.5v4a.5.5 0 0 1-1 0v-4a.5.5 0 0 0-.5-.5h-4a.5.5 0 0 1-.5-.5zm10 1a1.5 1.5 0 0 1 1.5-1.5h4a.5.5 0 0 1 0 1h-4a.5.5 0 0 0-.5.5v4a.5.5 0 0 1-1 0v-4z"/>
-        </svg>
-      </button>
+      {{ render_view_switcher("soc-view-switcher-banner") }}
     </header>
 
     {% set is_admin_route = active_path.startswith('/member/admin/') %}
@@ -92,6 +152,10 @@
           </div>
 
           <a class="navbar-brand soc-fullscreen-brand d-lg-none me-auto" href="/index.html">Schwäbischer Oratorienchor</a>
+
+          <div class="soc-nav-view-slot ms-auto ms-lg-0 order-lg-last">
+            {{ render_view_switcher("soc-view-switcher-nav") }}
+          </div>
 
           <div class="collapse navbar-collapse" id="socMainNav" data-bs-parent="#socNavGroup">
             <ul class="navbar-nav me-auto soc-nav-list">
@@ -225,24 +289,162 @@
   <script src="{{ url_for('static', filename='bootstrap/bootstrap.bundle.min.js') }}"></script>
   <script>
     (function () {
-      var btn = document.getElementById("soc-fullscreen-toggle");
-      if (!btn) return;
-      function syncAria() {
-        var isFull = document.documentElement.classList.contains("soc-fullscreen");
-        btn.setAttribute("aria-pressed", isFull ? "true" : "false");
+      var switchers = document.querySelectorAll(".soc-view-switcher");
+      if (!switchers.length) return;
+
+      var LONG_PRESS_MS = 350;
+      var htmlEl = document.documentElement;
+
+      function currentMode() {
+        var isFull = htmlEl.classList.contains("soc-fullscreen");
+        var isNoBanner = htmlEl.classList.contains("soc-nobanner");
+        if (isFull && isNoBanner) return "full-nobanner";
+        if (isFull) return "full-banner";
+        if (isNoBanner) return "framed-nobanner";
+        return "framed-banner";
       }
-      syncAria();
-      btn.addEventListener("click", function () {
-        var isFull = document.documentElement.classList.toggle("soc-fullscreen");
+
+      function reverseMode(mode) {
+        if (mode === "framed-banner") return "full-banner";
+        if (mode === "full-banner") return "framed-banner";
+        if (mode === "framed-nobanner") return "full-nobanner";
+        return "framed-nobanner";
+      }
+
+      function syncAria() {
+        var mode = currentMode();
+        switchers.forEach(function (sw) {
+          sw.querySelectorAll(".soc-view-option").forEach(function (opt) {
+            var active = opt.getAttribute("data-view-mode") === mode;
+            opt.setAttribute("aria-checked", active ? "true" : "false");
+          });
+        });
+      }
+
+      function closeAllMenus() {
+        switchers.forEach(function (sw) {
+          var menu = sw.querySelector(".soc-view-menu");
+          var trig = sw.querySelector(".soc-view-trigger");
+          if (menu) menu.classList.add("d-none");
+          if (trig) trig.setAttribute("aria-expanded", "false");
+        });
+      }
+
+      function applyMode(mode) {
+        var isFull = (mode === "full-banner" || mode === "full-nobanner");
+        var isNoBanner = (mode === "full-nobanner" || mode === "framed-nobanner");
+        htmlEl.classList.toggle("soc-fullscreen", isFull);
+        htmlEl.classList.toggle("soc-nobanner", isNoBanner);
         try {
           if (isFull) {
             sessionStorage.setItem("soc_fullscreen", "1");
           } else {
             sessionStorage.removeItem("soc_fullscreen");
           }
+          if (isNoBanner) {
+            sessionStorage.setItem("soc_nobanner", "1");
+          } else {
+            sessionStorage.removeItem("soc_nobanner");
+          }
         } catch (e) {}
+        closeAllMenus();
         syncAria();
         window.dispatchEvent(new Event("resize"));
+      }
+
+      syncAria();
+
+      switchers.forEach(function (sw) {
+        var trig = sw.querySelector(".soc-view-trigger");
+        var menu = sw.querySelector(".soc-view-menu");
+        if (!trig || !menu) return;
+
+        var pressTimer = null;
+        var longPressFired = false;
+
+        function clearPressTimer() {
+          if (pressTimer !== null) {
+            window.clearTimeout(pressTimer);
+            pressTimer = null;
+          }
+        }
+
+        function openMenu() {
+          closeAllMenus();
+          syncAria();
+          menu.classList.remove("d-none");
+          trig.setAttribute("aria-expanded", "true");
+        }
+
+        trig.addEventListener("pointerdown", function (ev) {
+          if (ev.pointerType === "mouse" && ev.button !== 0) return;
+          clearPressTimer();
+          longPressFired = false;
+          pressTimer = window.setTimeout(function () {
+            pressTimer = null;
+            longPressFired = true;
+            openMenu();
+          }, LONG_PRESS_MS);
+        });
+
+        trig.addEventListener("pointerup", clearPressTimer);
+        trig.addEventListener("pointercancel", clearPressTimer);
+        trig.addEventListener("pointerleave", clearPressTimer);
+
+        trig.addEventListener("contextmenu", function (ev) {
+          ev.preventDefault();
+          clearPressTimer();
+          longPressFired = true;
+          openMenu();
+        });
+
+        trig.addEventListener("click", function (ev) {
+          clearPressTimer();
+          if (longPressFired) {
+            longPressFired = false;
+            ev.preventDefault();
+            return;
+          }
+          if (!menu.classList.contains("d-none")) {
+            closeAllMenus();
+            return;
+          }
+          applyMode(reverseMode(currentMode()));
+        });
+
+        sw.querySelectorAll(".soc-view-option").forEach(function (opt) {
+          opt.addEventListener("click", function (ev) {
+            ev.preventDefault();
+            ev.stopPropagation();
+            longPressFired = false;
+            var targetMode = opt.getAttribute("data-view-mode");
+            if (targetMode) applyMode(targetMode);
+          });
+          opt.addEventListener("pointerup", function (ev) {
+            if (!longPressFired) return;
+            ev.preventDefault();
+            ev.stopPropagation();
+            longPressFired = false;
+            var targetMode = opt.getAttribute("data-view-mode");
+            if (targetMode) applyMode(targetMode);
+          });
+        });
+      });
+
+      document.addEventListener("pointerdown", function (ev) {
+        var inside = false;
+        switchers.forEach(function (sw) {
+          if (sw.contains(ev.target)) inside = true;
+        });
+        if (!inside) {
+          closeAllMenus();
+        }
+      });
+
+      document.addEventListener("keydown", function (ev) {
+        if (ev.key === "Escape") {
+          closeAllMenus();
+        }
       });
     })();
 
